@@ -24,13 +24,52 @@ namespace Somethingwithproof\WordPress\Db;
 /**
  * Production DbAdapter backed by Cacti's prepared db_*_prepared() functions.
  */
-final class CactiDbAdapter implements DbAdapter {
+final class CactiDbAdapter implements TransactionalDbAdapter {
 	/**
 	 * Construct a Cacti database adapter bound to an optional PDO connection.
 	 *
 	 * @param \PDO|false $connection Cacti PDO connection handle or false for default.
 	 */
 	public function __construct(private readonly \PDO|false $connection = false) {
+	}
+
+	/**
+	 * Begin a transaction on the bound PDO connection when available.
+	 *
+	 * @return bool
+	 */
+	public function beginTransaction(): bool {
+		if ($this->connection instanceof \PDO) {
+			return !$this->connection->inTransaction() && $this->connection->beginTransaction();
+		}
+
+		return (bool) db_execute_prepared('START TRANSACTION', [], true, $this->connection);
+	}
+
+	/**
+	 * Commit the active transaction on the bound PDO connection.
+	 *
+	 * @return bool
+	 */
+	public function commit(): bool {
+		if ($this->connection instanceof \PDO) {
+			return $this->connection->inTransaction() && $this->connection->commit();
+		}
+
+		return (bool) db_execute_prepared('COMMIT', [], true, $this->connection);
+	}
+
+	/**
+	 * Roll back the active transaction on the bound PDO connection.
+	 *
+	 * @return bool
+	 */
+	public function rollBack(): bool {
+		if ($this->connection instanceof \PDO) {
+			return $this->connection->inTransaction() && $this->connection->rollBack();
+		}
+
+		return (bool) db_execute_prepared('ROLLBACK', [], true, $this->connection);
 	}
 
 	/**
@@ -85,8 +124,8 @@ final class CactiDbAdapter implements DbAdapter {
 	public function fetchAssoc(string $sql, array $params = []): array {
 		$rows = db_fetch_assoc_prepared($sql, $params, true, $this->connection);
 
-		if (!is_array($rows)) {
-			return [];
+		if ($rows === false || !is_array($rows)) {
+			throw new \RuntimeException('Database query failed in CactiDbAdapter::fetchAssoc().');
 		}
 
 		$result = [];

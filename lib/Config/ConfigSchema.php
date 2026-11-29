@@ -174,6 +174,14 @@ final class ConfigSchema {
 			$errors[] = 'Field "wordpress_max_concurrency" must be greater than or equal to "wordpress_min_concurrency".';
 		}
 
+		if (isset($config['wordpress_tls_warn_days'], $config['wordpress_tls_crit_days'])
+			&& is_numeric($config['wordpress_tls_warn_days'])
+			&& is_numeric($config['wordpress_tls_crit_days'])
+			&& (int) $config['wordpress_tls_crit_days'] > (int) $config['wordpress_tls_warn_days']
+		) {
+			$errors[] = 'Field "wordpress_tls_crit_days" must be less than or equal to "wordpress_tls_warn_days".';
+		}
+
 		return $errors;
 	}
 
@@ -206,8 +214,8 @@ final class ConfigSchema {
 
 		$url = $site['base_url'] ?? '';
 
-		if (!is_string($url) || !str_starts_with(strtolower($url), 'https://') || filter_var($url, FILTER_VALIDATE_URL) === false) {
-			$errors[] = 'Site "base_url" must be a valid https:// URL.';
+		if (!is_string($url) || strlen($url) > 255 || !str_starts_with(strtolower($url), 'https://') || filter_var($url, FILTER_VALIDATE_URL) === false) {
+			$errors[] = 'Site "base_url" must be a valid https:// URL up to 255 characters.';
 		}
 
 		$username = $site['username'] ?? '';
@@ -244,6 +252,12 @@ final class ConfigSchema {
 
 		if (isset($site['apdex_t_ms']) && (!is_numeric($site['apdex_t_ms']) || (int) $site['apdex_t_ms'] < 50 || (int) $site['apdex_t_ms'] > 10000)) {
 			$errors[] = 'Site "apdex_t_ms" must be between 50 and 10000 ms.';
+		}
+
+		foreach (['enabled', 'verify_tls', 'allow_private_ip'] as $boolField) {
+			if (array_key_exists($boolField, $site) && !is_bool($site[$boolField])) {
+				$errors[] = sprintf('Site "%s" must be a native boolean.', $boolField);
+			}
 		}
 
 		return $errors;

@@ -303,12 +303,13 @@ final class ConfigCliUiAndIntegrationsTest extends TestCase {
 
 		if ($type === 'array') {
 			$this->assertArrayHasKey('items', $schema, $path . ' missing items');
+			$this->assertIsArray($schema['items'], $path . ' items must be an array schema');
+			$this->assertArrayHasKey('type', $schema['items'], $path . ' items missing type');
 			$this->assertArrayHasKey('maxItems', $schema, $path . ' missing maxItems');
 			$this->assertIsInt($schema['maxItems'], $path . ' maxItems must be int');
+			$this->assertGreaterThanOrEqual(0, $schema['maxItems'], $path . ' maxItems must be nonnegative');
 
-			if (is_array($schema['items'])) {
-				$this->assertSchemaClosedAndBounded($schema['items'], $path . '[]');
-			}
+			$this->assertSchemaClosedAndBounded($schema['items'], $path . '[]');
 		}
 	}
 }

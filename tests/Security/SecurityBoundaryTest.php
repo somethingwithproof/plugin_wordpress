@@ -100,7 +100,7 @@ final class SecurityBoundaryTest extends TestCase {
 			}
 		}
 
-		// Explicit enterprise host & CIDR allowlist permits internal WP host, never cloud metadata.
+		// Explicit enterprise host & CIDR allowlist permits internal WP host ONLY when site opts in, never cloud metadata.
 		$corpGuard = new OutboundGuard(
 			['*.corp.local'],
 			['10.20.0.0/16'],
@@ -108,11 +108,45 @@ final class SecurityBoundaryTest extends TestCase {
 			10,
 			OutboundGuard::HARD_MAX_RESPONSE_BYTES,
 			true,
-			static fn (string $h): array => $h === 'blog.corp.local' ? ['10.20.30.40'] : ['169.254.169.254']
+			static function (string $h): array {
+				return match ($h) {
+					'blog.corp.local'  => ['10.20.30.40'],
+					'other.internal'   => ['10.99.0.10'],
+					'compat.example'   => ['::10.0.0.5'],
+					default            => ['169.254.169.254'],
+				};
+			}
 		);
-		$corpOk = $corpGuard->validateUrl('https://blog.corp.local/wp-json/');
+
+		// Allowlisted host without site opt-in is still rejected (prevents DNS rebinding from public sites).
+		try {
+			$corpGuard->validateUrl('https://blog.corp.local/wp-json/', false);
+			$this->fail('Expected private IP without site opt-in to be rejected');
+		} catch (SecurityException) {
+			$this->addToAssertionCount(1);
+		}
+
+		// Opted-in site WITHOUT a matching host or CIDR allowlist entry is also rejected.
+		try {
+			$corpGuard->validateUrl('https://other.internal/wp-json/', true);
+			$this->fail('Expected allowSitePrivateIp alone without allowlist match to be rejected');
+		} catch (SecurityException) {
+			$this->addToAssertionCount(1);
+		}
+
+		// IPv4-compatible IPv6 private address is unwrapped and blocked.
+		try {
+			$corpGuard->validateUrl('https://compat.example/wp-json/', false);
+			$this->fail('Expected IPv4-compatible IPv6 private address to be blocked');
+		} catch (SecurityException) {
+			$this->addToAssertionCount(1);
+		}
+
+		// Opted-in site WITH matching allowlist succeeds.
+		$corpOk = $corpGuard->validateUrl('https://blog.corp.local/wp-json/', true);
 		$this->assertSame('10.20.30.40', $corpOk['pinnedIp']);
 
+		// Cloud metadata is unconditionally blocked even when opted-in and host-allowlisted.
 		$this->expectException(SecurityException::class);
 		$corpGuard->validateUrl('https://meta.corp.local/wp-json/', true);
 	}
@@ -164,12 +198,30 @@ final class SecurityBoundaryTest extends TestCase {
 			$this->addToAssertionCount(1);
 		}
 
-		// World-readable keyfile is rejected when strict permissions are enabled.
-		chmod($this->keyFile, 0644);
+		// World-readable keyfile is rejected when strict permissions are enabled, including on an already-warmed vault.
+		$this->assertTrue(chmod($this->keyFile, 0644));
+		clearstatcache(true, $this->keyFile);
+		$this->assertSame(0o644, fileperms($this->keyFile) & 0o777);
+		$liveHealth = $vault->healthStatus();
+		$this->assertFalse($liveHealth['permissionsOk']);
 		$strictVault = new SecretVault($db, $this->keyFile, true);
 		$health      = $strictVault->healthStatus();
 		$this->assertFalse($health['permissionsOk']);
-		chmod($this->keyFile, 0600);
+		$this->assertTrue(chmod($this->keyFile, 0600));
+		clearstatcache(true, $this->keyFile);
+
+		// A 32-byte keyfile beginning with the reserved base64: marker must be decoded as base64, not raw bytes.
+		$badB64File = tempnam(sys_get_temp_dir(), 'wpbadb64_');
+		$this->assertIsString($badB64File);
+
+		try {
+			file_put_contents($badB64File, 'base64:not-valid-32-byte-secret!');
+			chmod($badB64File, 0600);
+			$badB64Vault = new SecretVault($db, $badB64File, true);
+			$this->assertFalse($badB64Vault->healthStatus()['permissionsOk']);
+		} finally {
+			@unlink($badB64File);
+		}
 	}
 
 	public function testZeroSecretLeakageAcrossCascDoctorMcpApiLogsAndReplication(): void {
@@ -219,13 +271,20 @@ final class SecurityBoundaryTest extends TestCase {
 		$this->assertStringNotContainsString($appPass, $serialized);
 		$this->assertStringContainsString('vault:wordpress:flagship-wp', $serialized);
 		$this->assertStringNotContainsString($this->keyFile, json_encode($doctorInfo, JSON_THROW_ON_ERROR));
+		$this->assertArrayNotHasKey('wordpress_vault_key_file', $cascExport);
 
-		// Log sanitizer scrubs Basic Auth headers and Application Passwords.
-		$sanitized = Log::sanitize("Authorization: Basic dXNlcjpwYXNz\nFailed with token {$appPass}");
+		// Log sanitizer scrubs Basic/Bearer Auth headers, spaced and contiguous 24-char Application Passwords, and known secrets.
+		$contiguousPass = 'Zx9QLm2PRr4TWw8KVv1NBb6M';
+		$sanitized      = Log::sanitize("Authorization: Basic dXNlcjpwYXNz\nAuthorization: Bearer tok123\nFailed with token {$appPass} and {$contiguousPass}");
 		$this->assertStringNotContainsString('dXNlcjpwYXNz', $sanitized);
+		$this->assertStringNotContainsString('tok123', $sanitized);
 		$this->assertStringNotContainsString($appPass, $sanitized);
+		$this->assertStringNotContainsString($contiguousPass, $sanitized);
 		$this->assertStringContainsString('[REDACTED]', $sanitized);
 		$this->assertStringContainsString('[REDACTED_APP_PASSWORD]', $sanitized);
+
+		$knownSanitized = Log::sanitize('Leaked custompass1234', ['custompass1234']);
+		$this->assertStringNotContainsString('custompass1234', $knownSanitized);
 
 		// ConfigSchema rejects raw password fields and XML DOCTYPE XXE payloads.
 		$schemaErrors = ConfigSchema::validateSite([

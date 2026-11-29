@@ -43,7 +43,7 @@ function ss_wordpress_stats_format(array $counts): string {
 		: 'U';
 
 	$ttfbP95 = isset($counts['ttfb_p95_ms']) && is_numeric($counts['ttfb_p95_ms'])
-		? sprintf('%.2f', (float) $counts['ttfb_p95_ms'])
+		? sprintf('%.2F', (float) $counts['ttfb_p95_ms'])
 		: 'U';
 
 	return sprintf(

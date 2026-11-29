@@ -40,15 +40,21 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 		$wp_action = isset_request_var('action') ? (string) get_nfilter_request_var('action') : '';
 
 		if ($wp_action === 'save_site') {
-			$wp_slug = isset_request_var('slug') ? trim((string) get_nfilter_request_var('slug')) : '';
-			$wp_site = array(
-				'slug'           => $wp_slug,
-				'name'           => isset_request_var('name') ? trim((string) get_nfilter_request_var('name')) : '',
-				'base_url'       => isset_request_var('base_url') ? trim((string) get_nfilter_request_var('base_url')) : '',
-				'username'       => isset_request_var('username') ? trim((string) get_nfilter_request_var('username')) : '',
-				'poller_id'      => isset_request_var('poller_id') ? max(1, (int) get_nfilter_request_var('poller_id')) : 1,
-				'enabled'        => true,
-				'verify_tls'     => true,
+			$wp_slug     = isset_request_var('slug') ? trim((string) get_nfilter_request_var('slug')) : '';
+			$wp_existing = $wp_slug !== '' ? wordpress_repository()->findSite($wp_slug) : null;
+			$wp_site     = array(
+				'slug'             => $wp_slug,
+				'name'             => isset_request_var('name') ? trim((string) get_nfilter_request_var('name')) : '',
+				'base_url'         => isset_request_var('base_url') ? trim((string) get_nfilter_request_var('base_url')) : '',
+				'username'         => isset_request_var('username') ? trim((string) get_nfilter_request_var('username')) : '',
+				'poller_id'        => isset_request_var('poller_id') ? max(1, (int) get_nfilter_request_var('poller_id')) : ($wp_existing !== null ? (int) $wp_existing['poller_id'] : 1),
+				'telemetry_path'   => $wp_existing !== null ? (string) $wp_existing['telemetry_path'] : '/wp-json/cacti-wp/v1/telemetry',
+				'enabled'          => $wp_existing !== null ? (bool) $wp_existing['enabled'] : true,
+				'verify_tls'       => $wp_existing !== null ? (bool) $wp_existing['verify_tls'] : true,
+				'allow_private_ip' => $wp_existing !== null ? (bool) $wp_existing['allow_private_ip'] : false,
+				'timeout_connect'  => $wp_existing !== null ? (int) $wp_existing['timeout_connect'] : 5,
+				'timeout_read'     => $wp_existing !== null ? (int) $wp_existing['timeout_read'] : 10,
+				'apdex_t_ms'       => $wp_existing !== null ? (int) $wp_existing['apdex_t_ms'] : 500,
 			);
 
 			$wp_validation = \Somethingwithproof\WordPress\Config\ConfigSchema::validateSite($wp_site);
@@ -56,17 +62,23 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 			if ($wp_validation !== array()) {
 				$wp_errors = $wp_validation;
 			} else {
-				wordpress_repository()->upsertSite($wp_site);
-				$wp_messages[] = __('Saved WordPress site inventory entry.', 'wordpress');
+				if (!wordpress_repository()->upsertSite($wp_site)) {
+					$wp_errors[] = __('Failed to save WordPress site inventory entry.', 'wordpress');
+				} else {
+					$wp_messages[] = __('Saved WordPress site inventory entry.', 'wordpress');
 
-				$wp_password = isset_request_var('app_password') ? trim((string) get_nfilter_request_var('app_password')) : '';
+					$wp_password = isset_request_var('app_password') ? trim((string) get_nfilter_request_var('app_password')) : '';
 
-				if ($wp_password !== '') {
-					try {
-						wordpress_vault()->store($wp_slug, $wp_password);
-						$wp_messages[] = __('Encrypted Application Password stored in local AES-256-GCM vault.', 'wordpress');
-					} catch (\Somethingwithproof\WordPress\Security\SecurityException $error) {
-						$wp_errors[] = $error->getMessage();
+					if ($wp_password !== '') {
+						try {
+							if (wordpress_vault()->store($wp_slug, $wp_password)) {
+								$wp_messages[] = __('Encrypted Application Password stored in local AES-256-GCM vault.', 'wordpress');
+							} else {
+								$wp_errors[] = __('Failed to persist encrypted Application Password in local vault.', 'wordpress');
+							}
+						} catch (\Somethingwithproof\WordPress\Security\SecurityException $error) {
+							$wp_errors[] = $error->getMessage();
+						}
 					}
 				}
 			}
@@ -74,9 +86,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 			$wp_slug = isset_request_var('slug') ? trim((string) get_nfilter_request_var('slug')) : '';
 
 			if (preg_match(\Somethingwithproof\WordPress\Config\ConfigSchema::SLUG_PATTERN, $wp_slug) === 1) {
-				wordpress_repository()->deleteSite($wp_slug);
-				wordpress_vault()->delete($wp_slug);
-				$wp_messages[] = __('Deleted WordPress site and associated local vault secret.', 'wordpress');
+				if (!wordpress_repository()->deleteSite($wp_slug)) {
+					$wp_errors[] = __('Failed to delete WordPress site; local vault credential left intact.', 'wordpress');
+				} elseif (!wordpress_vault()->delete($wp_slug)) {
+					$wp_errors[] = __('Deleted WordPress site, but failed to remove local vault credential.', 'wordpress');
+				} else {
+					$wp_messages[] = __('Deleted WordPress site and associated local vault secret.', 'wordpress');
+				}
 			} else {
 				$wp_errors[] = __('Invalid site slug.', 'wordpress');
 			}
@@ -88,11 +104,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 
 $wp_csrf_field = \Somethingwithproof\WordPress\Ui\CsrfGuard::hiddenField($_SESSION);
 $wp_sites      = wordpress_repository()->listSites();
+$wp_secret_map = wordpress_vault()->listSecretSlugs();
 $wp_secrets    = array();
 
 foreach ($wp_sites as $wp_row) {
 	$slug              = (string) ($wp_row['slug'] ?? '');
-	$wp_secrets[$slug] = $slug !== '' && wordpress_vault()->hasSecret($slug);
+	$wp_secrets[$slug] = $slug !== '' && !empty($wp_secret_map[$slug]);
 }
 
 $wp_vault_health = wordpress_vault()->healthStatus();

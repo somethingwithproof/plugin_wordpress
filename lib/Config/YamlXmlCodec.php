@@ -190,14 +190,14 @@ final class YamlXmlCodec {
 		$section     = '';
 		$currentSite = null;
 
-		foreach (preg_split('/\r\n|\n|\r/', $yaml) ?: [] as $rawLine) {
+		foreach (preg_split('/\r\n|\n|\r/', $yaml) ?: [] as $lineNo => $rawLine) {
 			$line = rtrim($rawLine);
 
 			if (trim($line) === '' || str_starts_with(ltrim($line), '#')) {
 				continue;
 			}
 
-			if (!str_starts_with($line, ' ')) {
+			if (!str_starts_with($line, ' ') && !str_starts_with($line, "\t")) {
 				if ($currentSite !== null) {
 					$sites[]     = $currentSite;
 					$currentSite = null;
@@ -209,29 +209,39 @@ final class YamlXmlCodec {
 					if ($section === 'sites' && trim($m[2]) === '[]') {
 						$sites = [];
 					}
+
+					continue;
 				}
 
-				continue;
+				throw new \InvalidArgumentException(sprintf('Malformed YAML top-level line %d.', $lineNo + 1));
 			}
 
-			if ($section === 'settings' && preg_match('/^\s{2}([A-Za-z0-9_]+):\s*(.*)$/', $line, $m) === 1) {
+			if ($section === 'settings' && preg_match('/^ {2,}([A-Za-z0-9_]+):\s*(.*)$/', $line, $m) === 1) {
 				$settings[$m[1]] = self::parseYamlScalar($m[2]);
 
 				continue;
 			}
 
 			if ($section === 'sites') {
-				if (preg_match('/^\s{2}-\s+([A-Za-z0-9_]+):\s*(.*)$/', $line, $m) === 1) {
+				if (preg_match('/^ {2,}-\s+([A-Za-z0-9_]+):\s*(.*)$/', $line, $m) === 1) {
 					if ($currentSite !== null) {
 						$sites[] = $currentSite;
 					}
 
 					$currentSite        = [];
 					$currentSite[$m[1]] = self::parseYamlScalar($m[2]);
-				} elseif ($currentSite !== null && preg_match('/^\s{4}([A-Za-z0-9_]+):\s*(.*)$/', $line, $m) === 1) {
+
+					continue;
+				}
+
+				if ($currentSite !== null && preg_match('/^ {4,}([A-Za-z0-9_]+):\s*(.*)$/', $line, $m) === 1) {
 					$currentSite[$m[1]] = self::parseYamlScalar($m[2]);
+
+					continue;
 				}
 			}
+
+			throw new \InvalidArgumentException(sprintf('Malformed or unexpected YAML line %d in section "%s".', $lineNo + 1, $section));
 		}
 
 		if ($currentSite !== null) {
@@ -356,11 +366,27 @@ final class YamlXmlCodec {
 	 */
 	private static function castTypedScalar(string $raw, string $type): bool|int|string {
 		if ($type === 'boolean') {
-			return in_array(strtolower(trim($raw)), ['true', '1', 'on'], true);
+			$lower = strtolower(trim($raw));
+
+			if (in_array($lower, ['true', '1', 'on'], true)) {
+				return true;
+			}
+
+			if (in_array($lower, ['false', '0', 'off', ''], true)) {
+				return false;
+			}
+
+			throw new \InvalidArgumentException(sprintf('Invalid XML boolean value "%s".', trim($raw)));
 		}
 
 		if ($type === 'integer') {
-			return (int) trim($raw);
+			$trimmed = trim($raw);
+
+			if (preg_match('/^-?\d+$/', $trimmed) !== 1) {
+				throw new \InvalidArgumentException(sprintf('Invalid XML integer value "%s".', $trimmed));
+			}
+
+			return (int) $trimmed;
 		}
 
 		return $raw;

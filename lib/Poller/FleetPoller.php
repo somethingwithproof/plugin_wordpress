@@ -60,10 +60,13 @@ final class FleetPoller {
 	 * @param int $shardIndex 1-based shard index.
 	 * @param int $shardCount Total shard count.
 	 * @param bool $dryRun When true, do not persist snapshots or poller state.
+	 * @param int $maxDurationSec Optional wall-clock budget in seconds (0 = unlimited) to bound poller_bottom runs.
 	 * @return array{
 	 *   pollerId: int,
 	 *   shard: string,
 	 *   polled: int,
+	 *   skipped: int,
+	 *   saveFailures: int,
 	 *   healthy: int,
 	 *   degraded: int,
 	 *   critical: int,
@@ -80,35 +83,32 @@ final class FleetPoller {
 	 *   snapshots: list<SiteMetrics>
 	 * }
 	 */
-	public function pollFleet(int $pollerId = 1, int $shardIndex = 1, int $shardCount = 1, bool $dryRun = false): array {
-		$start    = microtime(true);
-		$allSites = $this->repository->listSites($pollerId, true);
-		$sites    = AdaptivePollerSizer::shardSites($allSites, $shardIndex, $shardCount);
-
-		$snapshots  = [];
-		$healthy    = 0;
-		$degraded   = 0;
-		$critical   = 0;
-		$latencySum = 0.0;
-		$maxSojourn = 0.0;
+	public function pollFleet(int $pollerId = 1, int $shardIndex = 1, int $shardCount = 1, bool $dryRun = false, int $maxDurationSec = 0): array {
+		$start        = microtime(true);
+		$allSites     = $this->repository->listSites($pollerId, true);
+		$sites        = AdaptivePollerSizer::shardSites($allSites, $shardIndex, $shardCount);
+		$totalSites   = count($sites);
+		$snapshots    = [];
+		$healthy      = 0;
+		$degraded     = 0;
+		$critical     = 0;
+		$saveFailures = 0;
+		$latencySum   = 0.0;
+		$maxSojourn   = 0.0;
 
 		foreach ($sites as $site) {
+			if ($maxDurationSec > 0 && (microtime(true) - $start) >= (float) $maxDurationSec) {
+				break;
+			}
+
 			$siteStart = microtime(true);
 			$metrics   = $this->probeSiteRecord($site);
 			$elapsedMs = (microtime(true) - $siteStart) * 1000.0;
 
 			$latencySum += max($metrics->ttfbMs, $elapsedMs);
 
-			if ($metrics->ttfbMs > 0.0 && $elapsedMs > $metrics->ttfbMs) {
-				$sojourn = $elapsedMs - $metrics->ttfbMs;
-
-				if ($sojourn > $maxSojourn) {
-					$maxSojourn = $sojourn;
-				}
-			}
-
-			if (!$dryRun) {
-				$this->repository->saveSnapshot($metrics);
+			if (!$dryRun && !$this->repository->saveSnapshot($metrics)) {
+				$saveFailures++;
 			}
 
 			if ($metrics->status === SiteMetrics::STATUS_HEALTHY) {
@@ -123,6 +123,7 @@ final class FleetPoller {
 		}
 
 		$count       = count($snapshots);
+		$skipped     = max(0, $totalSites - $count);
 		$durationMs  = round((microtime(true) - $start) * 1000.0, 2);
 		$meanLatency = $count > 0 ? ($latencySum / $count) : 100.0;
 		$prevState   = $this->repository->loadPollerState($pollerId);
@@ -150,15 +151,17 @@ final class FleetPoller {
 		}
 
 		return [
-			'pollerId'   => $pollerId,
-			'shard'      => sprintf('%d/%d', $shardIndex, $shardCount),
-			'polled'     => $count,
-			'healthy'    => $healthy,
-			'degraded'   => $degraded,
-			'critical'   => $critical,
-			'durationMs' => $durationMs,
-			'sizing'     => $sizing,
-			'snapshots'  => $snapshots,
+			'pollerId'     => $pollerId,
+			'shard'        => sprintf('%d/%d', $shardIndex, $shardCount),
+			'polled'       => $count,
+			'skipped'      => $skipped,
+			'saveFailures' => $saveFailures,
+			'healthy'      => $healthy,
+			'degraded'     => $degraded,
+			'critical'     => $critical,
+			'durationMs'   => $durationMs,
+			'sizing'       => $sizing,
+			'snapshots'    => $snapshots,
 		];
 	}
 

@@ -62,16 +62,33 @@ final class Log {
 	}
 
 	/**
-	 * Scrub credentials, Basic auth headers, and Application Password patterns from text.
+	 * Scrub credentials, Basic/Bearer auth headers, known secret values, and Application Password patterns from text.
 	 *
 	 * @param string $message Raw log text.
+	 * @param list<string> $knownSecrets Optional known secrets whose exact and stripped forms must be redacted.
 	 * @return string Redacted single-line log string.
 	 */
-	public static function sanitize(string $message): string {
+	public static function sanitize(string $message, array $knownSecrets = []): string {
 		$clean = preg_replace('/[\r\n\t]+/', ' ', $message) ?? $message;
+
+		foreach ($knownSecrets as $secret) {
+			if ($secret === '') {
+				continue;
+			}
+
+			$clean    = str_replace($secret, '[REDACTED_APP_PASSWORD]', $clean);
+			$stripped = preg_replace('/\s+/', '', $secret) ?? '';
+
+			if ($stripped !== '' && $stripped !== $secret) {
+				$clean = str_replace($stripped, '[REDACTED_APP_PASSWORD]', $clean);
+			}
+		}
+
 		$clean = preg_replace('/Authorization:\s*Basic\s+[A-Za-z0-9+\/=]+/i', 'Authorization: Basic [REDACTED]', $clean) ?? $clean;
+		$clean = preg_replace('/Authorization:\s*Bearer\s+\S+/i', 'Authorization: Bearer [REDACTED]', $clean) ?? $clean;
 		$clean = preg_replace('/https?:\/\/[^\/\s@]+:[^\/\s@]+@/i', 'https://[REDACTED]@', $clean) ?? $clean;
 		$clean = preg_replace('/\b[A-Za-z0-9]{4}(?:[ -][A-Za-z0-9]{4}){5}\b/', '[REDACTED_APP_PASSWORD]', $clean) ?? $clean;
+		$clean = preg_replace('/\b(?=[A-Za-z0-9]{24}\b)(?=.*[A-Z])(?=.*[a-z])(?=.*\d)[A-Za-z0-9]{24}\b/', '[REDACTED_APP_PASSWORD]', $clean) ?? $clean;
 
 		return trim($clean);
 	}

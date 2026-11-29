@@ -213,18 +213,48 @@ function wordpress_settings(): \Somethingwithproof\WordPress\Settings {
  * @return bool
  */
 function wordpress_save_settings(\Somethingwithproof\WordPress\Settings $settings): bool {
+	global $config;
+
 	if (!function_exists('db_execute_prepared')) {
 		return false;
 	}
 
-	foreach ($settings->toCactiSettingsMap() as $name => $value) {
+	$map      = $settings->toCactiSettingsMap();
+	$started  = (bool) db_execute_prepared('START TRANSACTION', array());
+	$written  = array();
+
+	foreach ($map as $name => $value) {
 		$ok = db_execute_prepared(
 			'REPLACE INTO settings (name, value) VALUES (?, ?)',
 			array($name, $value)
 		);
 
 		if (!$ok) {
+			if ($started) {
+				db_execute_prepared('ROLLBACK', array());
+			} else {
+				foreach ($written as $writtenKey => $writtenVal) {
+					if (is_array($config) && isset($config['config_options_array']) && is_array($config['config_options_array'])) {
+						$config['config_options_array'][$writtenKey] = $writtenVal;
+					}
+				}
+			}
+
 			return false;
+		}
+
+		$written[$name] = $value;
+	}
+
+	if ($started && !db_execute_prepared('COMMIT', array())) {
+		db_execute_prepared('ROLLBACK', array());
+
+		return false;
+	}
+
+	if (is_array($config) && isset($config['config_options_array']) && is_array($config['config_options_array'])) {
+		foreach ($written as $name => $value) {
+			$config['config_options_array'][$name] = $value;
 		}
 	}
 
@@ -369,11 +399,11 @@ function wordpress_config_arrays(): void {
 function wordpress_config_settings(): void {
 	global $tabs, $settings;
 
-	if (PHP_SAPI !== 'cli' && !api_plugin_user_realm_auth(\Somethingwithproof\WordPress\Pages::ADMIN)) {
+	if (!wordpress_boot()) {
 		return;
 	}
 
-	if (!wordpress_boot()) {
+	if (PHP_SAPI !== 'cli' && !api_plugin_user_realm_auth(\Somethingwithproof\WordPress\Pages::ADMIN)) {
 		return;
 	}
 
@@ -497,17 +527,28 @@ function wordpress_poller_bottom(): void {
 	$pollerId = isset($config['poller_id']) && is_numeric($config['poller_id']) ? max(1, (int) $config['poller_id']) : 1;
 
 	try {
-		$result = wordpress_poller()->pollFleet($pollerId, 1, 1, false);
+		$budgetSec = max(30, min(240, (int) floor(wordpress_settings()->pollInterval * 0.7)));
+		$result    = wordpress_poller()->pollFleet($pollerId, 1, 1, false, $budgetSec);
 		\Somethingwithproof\WordPress\Log::info(sprintf(
-			'Poller %d completed: polled=%d healthy=%d degraded=%d critical=%d concurrency=%d duration=%.2fms',
+			'Poller %d completed: polled=%d skipped=%d healthy=%d degraded=%d critical=%d concurrency=%d duration=%.2fms',
 			$pollerId,
 			$result['polled'],
+			$result['skipped'],
 			$result['healthy'],
 			$result['degraded'],
 			$result['critical'],
 			$result['sizing']['recommendedConcurrency'],
 			$result['durationMs']
 		));
+
+		if ($result['skipped'] > 0) {
+			\Somethingwithproof\WordPress\Log::warning(sprintf(
+				'Poller %d hit %ds wall-clock budget with %d site(s) deferred; consider sharding via poller_wordpress.php --shard=K/N.',
+				$pollerId,
+				$budgetSec,
+				$result['skipped']
+			));
+		}
 	} catch (\Throwable $error) {
 		\Somethingwithproof\WordPress\Log::warning('Poller bottom skipped: ' . $error->getMessage());
 	}

@@ -64,6 +64,7 @@ final class CurlHttpTransport implements HttpTransport {
 		$body            = '';
 		$overflow        = false;
 		$responseHeaders = [];
+		$inHeaderBlock   = true;
 		$headerList      = [];
 
 		foreach ($headers as $name => $value) {
@@ -73,6 +74,7 @@ final class CurlHttpTransport implements HttpTransport {
 		curl_setopt($ch, CURLOPT_HTTPGET, true);
 		curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
 		curl_setopt($ch, CURLOPT_MAXREDIRS, 0);
+		curl_setopt($ch, CURLOPT_PROXY, '');
 		curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, $connectTimeout);
 		curl_setopt($ch, CURLOPT_TIMEOUT, $readTimeout);
 		curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, $verifyTls);
@@ -97,8 +99,27 @@ final class CurlHttpTransport implements HttpTransport {
 			}
 		}
 
-		curl_setopt($ch, CURLOPT_HEADERFUNCTION, static function ($handle, string $headerLine) use (&$responseHeaders): int {
-			$len   = strlen($headerLine);
+		curl_setopt($ch, CURLOPT_HEADERFUNCTION, static function ($handle, string $headerLine) use (&$responseHeaders, &$inHeaderBlock): int {
+			$len     = strlen($headerLine);
+			$trimmed = trim($headerLine);
+
+			if (str_starts_with($trimmed, 'HTTP/')) {
+				$responseHeaders = [];
+				$inHeaderBlock   = true;
+
+				return $len;
+			}
+
+			if ($trimmed === '') {
+				$inHeaderBlock = false;
+
+				return $len;
+			}
+
+			if (!$inHeaderBlock) {
+				return $len;
+			}
+
 			$parts = explode(':', $headerLine, 2);
 
 			if (count($parts) === 2) {

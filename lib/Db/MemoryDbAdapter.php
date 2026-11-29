@@ -25,7 +25,7 @@ namespace Somethingwithproof\WordPress\Db;
  * In-memory SQLite-backed DbAdapter for fast, realistic unit testing of SQL
  * repositories without requiring a live MariaDB server.
  */
-final class MemoryDbAdapter implements DbAdapter {
+final class MemoryDbAdapter implements TransactionalDbAdapter {
 	/**
 	 * Underlying PDO SQLite handle.
 	 */
@@ -38,6 +38,33 @@ final class MemoryDbAdapter implements DbAdapter {
 		$this->pdo = new \PDO('sqlite::memory:');
 		$this->pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
 		$this->initializeSchema();
+	}
+
+	/**
+	 * Begin a SQLite transaction.
+	 *
+	 * @return bool
+	 */
+	public function beginTransaction(): bool {
+		return !$this->pdo->inTransaction() && $this->pdo->beginTransaction();
+	}
+
+	/**
+	 * Commit the active SQLite transaction.
+	 *
+	 * @return bool
+	 */
+	public function commit(): bool {
+		return $this->pdo->inTransaction() && $this->pdo->commit();
+	}
+
+	/**
+	 * Roll back the active SQLite transaction.
+	 *
+	 * @return bool
+	 */
+	public function rollBack(): bool {
+		return $this->pdo->inTransaction() && $this->pdo->rollBack();
 	}
 
 	/**

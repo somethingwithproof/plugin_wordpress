@@ -262,6 +262,25 @@ final class SecretVault {
 	}
 
 	/**
+	 * Return a map of all site slugs that currently have a stored encrypted secret
+	 * without loading or decrypting ciphertexts.
+	 *
+	 * @return array<string, bool>
+	 */
+	public function listSecretSlugs(): array {
+		$rows = $this->db->fetchAssoc('SELECT site_slug FROM plugin_wordpress_secrets');
+		$map  = [];
+
+		foreach ($rows as $row) {
+			if (isset($row['site_slug']) && is_string($row['site_slug']) && $row['site_slug'] !== '') {
+				$map[$row['site_slug']] = true;
+			}
+		}
+
+		return $map;
+	}
+
+	/**
 	 * Return the number of encrypted credentials currently stored locally.
 	 *
 	 * @return int
@@ -274,6 +293,9 @@ final class SecretVault {
 
 	/**
 	 * Return a safe non-secret diagnostic summary of the vault keyfile configuration.
+	 *
+	 * Always inspects live keyfile availability and permissions on disk without
+	 * mutating any already-cached in-process key material.
 	 *
 	 * @return array{configured: bool, readable: bool, permissionsOk: bool, keyFingerprint: string, storedSecrets: int, error: string}
 	 */
@@ -292,20 +314,22 @@ final class SecretVault {
 		}
 
 		try {
-			$this->loadKey();
+			$key = $this->readKeyFromDisk();
 
 			return [
 				'configured'     => true,
 				'readable'       => true,
 				'permissionsOk'  => true,
-				'keyFingerprint' => $this->keyFingerprint(),
+				'keyFingerprint' => substr(hash('sha256', $key), 0, 16),
 				'storedSecrets'  => $stored,
 				'error'          => '',
 			];
 		} catch (SecurityException $error) {
+			clearstatcache(true, $this->keyFilePath);
+
 			return [
 				'configured'     => true,
-				'readable'       => is_readable($this->keyFilePath),
+				'readable'       => is_file($this->keyFilePath) && is_readable($this->keyFilePath),
 				'permissionsOk'  => false,
 				'keyFingerprint' => '',
 				'storedSecrets'  => $stored,
@@ -340,23 +364,55 @@ final class SecretVault {
 			return $this->cachedKey;
 		}
 
-		if ($this->keyFilePath === '' || !is_file($this->keyFilePath) || !is_readable($this->keyFilePath)) {
+		$key                     = $this->readKeyFromDisk();
+		$this->cachedKey         = $key;
+		$this->cachedFingerprint = substr(hash('sha256', $key), 0, 16);
+
+		return $this->cachedKey;
+	}
+
+	/**
+	 * Open the keyfile once, inspect its open descriptor via fstat(), and read key bytes
+	 * from that same handle to eliminate TOCTOU races between permission checks and reading.
+	 *
+	 * @return string Raw 32-byte key material.
+	 * @throws SecurityException When the keyfile is missing, non-regular, world-accessible, or invalid.
+	 */
+	private function readKeyFromDisk(): string {
+		if ($this->keyFilePath === '') {
 			throw new SecurityException('Vault keyfile is missing or unreadable.');
 		}
 
-		if ($this->enforcePermissions) {
-			clearstatcache(true, $this->keyFilePath);
-			$perms = @fileperms($this->keyFilePath);
+		$handle = @fopen($this->keyFilePath, 'rb');
 
-			if (is_int($perms) && ($perms & 0o007) !== 0) {
-				throw new SecurityException('Vault keyfile must not be world-accessible (recommended chmod 0600).');
-			}
+		if (!is_resource($handle)) {
+			throw new SecurityException('Vault keyfile is missing or unreadable.');
 		}
 
-		$raw = @file_get_contents($this->keyFilePath);
+		try {
+			$stat = fstat($handle);
 
-		if (!is_string($raw) || $raw === '') {
-			throw new SecurityException('Vault keyfile is empty or could not be read.');
+			if (!is_array($stat) || !isset($stat['mode'])) {
+				throw new SecurityException('Vault keyfile metadata could not be verified.');
+			}
+
+			$mode = (int) $stat['mode'];
+
+			if (($mode & 0o170000) !== 0o100000) {
+				throw new SecurityException('Vault keyfile must be a regular file.');
+			}
+
+			if ($this->enforcePermissions && ($mode & 0o007) !== 0) {
+				throw new SecurityException('Vault keyfile must not be world-accessible (recommended chmod 0600).');
+			}
+
+			$raw = stream_get_contents($handle, 1024);
+
+			if (!is_string($raw) || $raw === '') {
+				throw new SecurityException('Vault keyfile is empty or could not be read.');
+			}
+		} finally {
+			fclose($handle);
 		}
 
 		$key = self::decodeKeyMaterial($raw);
@@ -365,26 +421,28 @@ final class SecretVault {
 			throw new SecurityException('Vault keyfile must supply exactly 256 bits (32 bytes) of key material.');
 		}
 
-		$this->cachedKey         = $key;
-		$this->cachedFingerprint = substr(hash('sha256', $key), 0, 16);
-
-		return $this->cachedKey;
+		return $key;
 	}
 
 	/**
 	 * Decode raw binary, 64-character hex, or base64-prefixed 256-bit keyfile content.
 	 *
+	 * Keys beginning with the reserved "base64:" prefix are strictly decoded as base64;
+	 * raw binary keys that happen to begin with "base64:" should be hex- or base64-encoded.
+	 *
 	 * @param string $raw Raw file contents.
 	 * @return string Decoded key bytes.
 	 */
 	private static function decodeKeyMaterial(string $raw): string {
-		if (strlen($raw) === self::KEY_LENGTH) {
-			return $raw;
-		}
-
 		$trimmed = trim($raw);
 
-		if (strlen($trimmed) === 64 && ctype_xdigit($trimmed)) {
+		if (str_starts_with($trimmed, 'base64:')) {
+			$decoded = base64_decode(substr($trimmed, 7), true);
+
+			return is_string($decoded) && strlen($decoded) === self::KEY_LENGTH ? $decoded : '';
+		}
+
+		if (strlen($trimmed) === 64 && preg_match('/^[0-9a-fA-F]{64}$/', $trimmed) === 1) {
 			$decoded = hex2bin($trimmed);
 
 			if (is_string($decoded)) {
@@ -392,12 +450,8 @@ final class SecretVault {
 			}
 		}
 
-		if (str_starts_with($trimmed, 'base64:')) {
-			$decoded = base64_decode(substr($trimmed, 7), true);
-
-			if (is_string($decoded)) {
-				return $decoded;
-			}
+		if (strlen($raw) === self::KEY_LENGTH) {
+			return $raw;
 		}
 
 		return '';

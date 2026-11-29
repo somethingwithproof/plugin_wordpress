@@ -97,9 +97,9 @@ final class AdaptivePollerSizer {
 		$dropCount       = isset($previousState['codelDropCount']) ? max(0, (int) $previousState['codelDropCount']) : 0;
 
 		if ($sojournMs > (float) $targetMs) {
-			// CoDel active backoff: scale concurrency down by 1 / sqrt(dropCount).
+			// CoDel active backoff: scale concurrency down by 1 / sqrt(dropCount + 1) so the first congested interval reduces concurrency.
 			$dropCount++;
-			$scaled      = (int) floor($prevConcurrency / sqrt((float) $dropCount));
+			$scaled      = (int) floor($prevConcurrency / sqrt((float) ($dropCount + 1)));
 			$nextConc    = max($minC, min($maxC, $scaled));
 			$codelState  = 'backoff';
 		} else {

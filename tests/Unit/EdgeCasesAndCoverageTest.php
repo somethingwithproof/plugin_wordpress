@@ -67,6 +67,10 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 			], $settings));
 
 			$okChecks = DoctorChecks::buildChecks(static fn (): SecretVault => $vault, static fn (): SiteRepository => $repo, static fn (): Settings => $settings, 'run');
+			$this->assertSame(
+				['wordpress.vault_keyfile', 'wordpress.fleet_health', 'wordpress.cron_and_autoload', 'wordpress.tls_expiry'],
+				array_column($okChecks, 'id')
+			);
 
 			foreach ($okChecks as $check) {
 				$this->assertSame('ok', $check['status'], $check['id']);
@@ -391,5 +395,166 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 
 		$this->expectException(\InvalidArgumentException::class);
 		$repo->upsertSite(['slug' => 'INVALID!']);
+	}
+
+	public function testAuditRegressionBoundaries(): void {
+		$settings = new Settings(maxResponseBytes: 99999999);
+		$this->assertSame(Settings::DEFAULT_MAX_RESPONSE_BYTES, $settings->maxResponseBytes);
+
+		// Truncate-then-trim userAgent preserves normalization on reload.
+		$trimmedUa = Settings::fromRow(['wordpress_user_agent' => str_repeat('a', 127) . '   ']);
+		$this->assertSame(str_repeat('a', 127), $trimmedUa->userAgent);
+
+		// Numeric-only wpVersion does not cause TypeError in FleetAnalyzer::highestVersion().
+		$analyzer   = new FleetAnalyzer($settings);
+		$numVerSite = SiteMetrics::fromObservation(['slug' => 'num-wp', 'wpVersion' => '6', 'ttfbMs' => 100.0, 'themesInactive' => 2], $settings);
+		$numVerRes  = $analyzer->analyze([$numVerSite]);
+		$this->assertSame('6', $numVerRes['updateDrift']['latestWpVersion']);
+		$this->assertSame(2, $numVerSite->toArray()['themesInactive']);
+
+		// First congested interval reduces concurrency above minC.
+		$sizer  = new AdaptivePollerSizer();
+		$first  = $sizer->size(100, 300, 500.0, 900.0, ['recommendedConcurrency' => 16, 'ewmaLatencyMs' => 500.0, 'codelDropCount' => 0], 500, 2, 32);
+		$this->assertSame('backoff', $first['codelState']);
+		$this->assertLessThan(16, $first['recommendedConcurrency']);
+
+		// OutboundGuard rejects fractional CIDR prefix.
+		$this->assertFalse(OutboundGuard::ipInCidr('10.0.0.1', '10.0.0.0/8.5'));
+
+		// ConfigSchema rejects >255-char URL, non-boolean site flags, and tls_crit > tls_warn.
+		$longUrlErrors = ConfigSchema::validateSite([
+			'slug'             => 'long-url',
+			'name'             => 'Long',
+			'base_url'         => 'https://example.com/' . str_repeat('a', 250),
+			'username'         => 'u',
+			'enabled'          => 'yes',
+			'verify_tls'       => 1,
+			'allow_private_ip' => 'false',
+		]);
+		$this->assertCount(4, $longUrlErrors);
+		$this->assertNotEmpty(ConfigSchema::validate(['wordpress_tls_warn_days' => 5, 'wordpress_tls_crit_days' => 10]));
+
+		// YamlXmlCodec rejects malformed YAML lines and invalid XML integers.
+		try {
+			YamlXmlCodec::decode("settings:\n  not-valid-line\n");
+			$this->fail('Expected malformed YAML rejection');
+		} catch (\InvalidArgumentException) {
+			$this->addToAssertionCount(1);
+		}
+
+		try {
+			YamlXmlCodec::decode('<wordpressFleetConfig><settings><setting name="wordpress_poll_interval" type="integer">600oops</setting></settings></wordpressFleetConfig>');
+			$this->fail('Expected invalid XML integer rejection');
+		} catch (\InvalidArgumentException) {
+			$this->addToAssertionCount(1);
+		}
+
+		// WordPressClient rejects non-WordPress JSON on /wp-json/ and guards integer overflow in directory sizes.
+		$badTransport = new class implements HttpTransport {
+			public function get(string $url, array $headers, int $connectTimeout, int $readTimeout, int $maxBytes, bool $verifyTls, ?string $pinnedIp = null): HttpResponse {
+				return new HttpResponse(200, '{"ok":true}', [], 50.0, 55.0, 30);
+			}
+		};
+		$guard  = new OutboundGuard([], [], 5, 10, 2097152, true, static fn (string $h): array => ['93.184.216.34']);
+		$client = new WordPressClient($badTransport, $guard);
+		$nonWp  = $client->pollSite(['slug' => 'not-wp', 'name' => 'Not WP', 'base_url' => 'https://notwp.example.com']);
+		$this->assertSame(SiteMetrics::STATUS_UNREACHABLE, $nonWp->status);
+		$this->assertSame(0, WordPressClient::parseDirectorySizesPayload((string) json_encode([
+			'a' => ['raw' => PHP_INT_MAX],
+			'b' => ['raw' => 10],
+		])));
+
+		// DoctorChecks classifies critical cron lag even when overdue job count is 0.
+		$db   = new MemoryDbAdapter();
+		$repo = new SiteRepository($db);
+		$repo->saveSnapshot(SiteMetrics::fromObservation([
+			'slug'                 => 'lag-only',
+			'ttfbMs'               => 120.0,
+			'cronOverdueCount'     => 0,
+			'cronOldestLagSeconds' => 4000,
+			'tlsExpiryDays'        => 60,
+		], $settings));
+		$lagChecks = DoctorChecks::buildChecks(static fn (): SecretVault => new SecretVault($db, ''), static fn (): SiteRepository => $repo, static fn (): Settings => $settings, 'run');
+		$this->assertSame('fail', $lagChecks[2]['status']);
+
+		// SiteRepository::replicateSitesToRemote() rolls back remote DB on mid-replication write failure.
+		$repo->upsertSite(['slug' => 'rep-a', 'name' => 'A', 'base_url' => 'https://a.example.com', 'username' => 'u', 'poller_id' => 2]);
+		$repo->upsertSite(['slug' => 'rep-b', 'name' => 'B', 'base_url' => 'https://b.example.com', 'username' => 'u', 'poller_id' => 2]);
+		$remoteInner = new MemoryDbAdapter();
+		(new SiteRepository($remoteInner))->upsertSite(['slug' => 'pre-existing', 'name' => 'Pre', 'base_url' => 'https://pre.example.com', 'username' => 'u', 'poller_id' => 2]);
+		$flakyRemote = new class($remoteInner) implements \Somethingwithproof\WordPress\Db\TransactionalDbAdapter {
+			private int $writes = 0;
+			public function __construct(private MemoryDbAdapter $inner) {}
+			public function beginTransaction(): bool { return $this->inner->beginTransaction(); }
+			public function commit(): bool { return $this->inner->commit(); }
+			public function rollBack(): bool { return $this->inner->rollBack(); }
+			public function execute(string $sql, array $params = []): bool {
+				$this->writes++;
+
+				if ($this->writes === 3) {
+					return false;
+				}
+
+				return $this->inner->execute($sql, $params);
+			}
+			public function fetchCell(string $sql, array $params = []): mixed { return $this->inner->fetchCell($sql, $params); }
+			public function fetchRow(string $sql, array $params = []): ?array { return $this->inner->fetchRow($sql, $params); }
+			public function fetchAssoc(string $sql, array $params = []): array { return $this->inner->fetchAssoc($sql, $params); }
+		};
+
+		try {
+			$repo->replicateSitesToRemote($flakyRemote, 2);
+			$this->fail('Expected replication failure to throw');
+		} catch (\RuntimeException) {
+			$this->addToAssertionCount(1);
+		}
+
+		$this->assertNotNull((new SiteRepository($remoteInner))->findSite('pre-existing'));
+
+		// SecretVault::listSecretSlugs() returns stored slug map without decrypting.
+		$keyFile = tempnam(sys_get_temp_dir(), 'wpslugs_');
+		$this->assertIsString($keyFile);
+		file_put_contents($keyFile, bin2hex(random_bytes(32)));
+		chmod($keyFile, 0600);
+
+		try {
+			$vault = new SecretVault($db, $keyFile);
+			$this->assertTrue($vault->store('rep-a', 'AbCd 1234 EfGh 5678 IjKl 9012'));
+			$this->assertSame(['rep-a' => true], $vault->listSecretSlugs());
+		} finally {
+			@unlink($keyFile);
+		}
+
+		// CascProvider preserves existing site custom settings when optional fields are omitted and rejects invalid merged settings.
+		$repo->upsertSite([
+			'slug'            => 'custom-wp',
+			'name'            => 'Custom',
+			'base_url'        => 'https://custom.example.com',
+			'username'        => 'u',
+			'enabled'         => false,
+			'timeout_connect' => 12,
+		]);
+		$badMergedPlan = CascProvider::computePlan(['wordpress_tls_crit_days' => 60], new Settings(tlsWarnDays: 30, tlsCritDays: 7), $repo);
+		$this->assertSame('error', $badMergedPlan[0]['operation']);
+
+		$partialDesired = [
+			'sites' => [
+				[
+					'slug'       => 'custom-wp',
+					'name'       => 'Custom Renamed',
+					'base_url'   => 'https://custom.example.com',
+					'username'   => 'u',
+					'secret_ref' => 'vault:wordpress:custom-wp',
+				],
+			],
+		];
+		$partialPlan = CascProvider::computePlan($partialDesired, $settings, $repo);
+		$partialHash = YamlXmlCodec::planHash($partialDesired, $partialPlan);
+		$applied     = CascProvider::applyPlan($partialDesired, $partialHash, $settings, static fn (Settings $next): bool => true, $repo);
+		$this->assertTrue($applied['ok']);
+		$reloaded = $repo->findSite('custom-wp');
+		$this->assertNotNull($reloaded);
+		$this->assertFalse($reloaded['enabled']);
+		$this->assertSame(12, $reloaded['timeout_connect']);
 	}
 }

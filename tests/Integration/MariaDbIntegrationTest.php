@@ -39,7 +39,8 @@ final class MariaDbIntegrationTest extends TestCase {
 		$realmCount = (int) db_fetch_cell_prepared('SELECT COUNT(*) FROM plugin_realms WHERE plugin = ?', ['wordpress']);
 		$this->assertSame(count(Pages::realms()), $realmCount);
 
-		$keyFile = tempnam(sys_get_temp_dir(), 'cacti_wp_ci_key_');
+		$priorSettings = wordpress_settings();
+		$keyFile       = tempnam(sys_get_temp_dir(), 'cacti_wp_ci_key_');
 		$this->assertIsString($keyFile);
 		file_put_contents($keyFile, bin2hex(random_bytes(32)));
 		chmod($keyFile, 0600);
@@ -103,11 +104,21 @@ final class MariaDbIntegrationTest extends TestCase {
 			$this->assertSame(SiteMetrics::STATUS_HEALTHY, $loaded->status);
 			$this->assertSame(64, $loaded->tlsExpiryDays);
 
-			// Verify script-server output against live MariaDB snapshot.
-			$ssOut = ss_wordpress_stats(1);
-			$this->assertStringContainsString('sites_total:1', $ssOut);
-			$this->assertStringContainsString('sites_healthy:1', $ssOut);
-			$this->assertStringContainsString('tls_min_expiry_days:64', $ssOut);
+			// Verify script-server output against live MariaDB snapshot using exact token matching.
+			$ssOut   = ss_wordpress_stats(1);
+			$metrics = [];
+
+			foreach (preg_split('/\s+/', trim($ssOut)) ?: [] as $token) {
+				$parts = explode(':', $token, 2);
+
+				if (count($parts) === 2) {
+					$metrics[$parts[0]] = $parts[1];
+				}
+			}
+
+			$this->assertSame('1', $metrics['sites_total'] ?? null);
+			$this->assertSame('1', $metrics['sites_healthy'] ?? null);
+			$this->assertSame('64', $metrics['tls_min_expiry_days'] ?? null);
 
 			// Verify canonical ecosystem hooks.
 			$checks = wordpress_doctor_register_checks(['mode' => 'run', 'plugin' => 'wordpress']);
@@ -130,11 +141,10 @@ final class MariaDbIntegrationTest extends TestCase {
 			$this->assertCount(2, $resources);
 			$this->assertSame('wordpressSites', $resources[0]['collection']);
 			$this->assertSame('wordpressHealth', $resources[1]['collection']);
-
-			// Clean up CI test rows.
-			$this->assertTrue($repo->deleteSite('ci-wp-site'));
-			$this->assertTrue($vault->delete('ci-wp-site'));
 		} finally {
+			wordpress_repository()->deleteSite('ci-wp-site');
+			wordpress_vault()->delete('ci-wp-site');
+			wordpress_save_settings($priorSettings);
 			@unlink($keyFile);
 		}
 	}

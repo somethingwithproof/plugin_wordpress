@@ -206,15 +206,15 @@ final class OutboundGuard {
 		$hostAllowlisted = $this->isHostAllowlisted($host);
 
 		foreach ($ips as $ip) {
+			if ($this->isAlwaysBlockedMetadataIp($ip)) {
+				throw new SecurityException(sprintf('Cloud metadata IP "%s" is unconditionally blocked.', $ip));
+			}
+
 			if ($this->isBlockedIp($ip)) {
 				$cidrAllowlisted = $this->isIpAllowlisted($ip);
 
-				if (!$cidrAllowlisted && !($hostAllowlisted || $allowSitePrivateIp)) {
+				if (!$allowSitePrivateIp || (!$cidrAllowlisted && !$hostAllowlisted)) {
 					throw new SecurityException(sprintf('Outbound target "%s" resolved to blocked private/metadata IP "%s".', $host, $ip));
-				}
-
-				if ($this->isAlwaysBlockedMetadataIp($ip)) {
-					throw new SecurityException(sprintf('Cloud metadata IP "%s" is unconditionally blocked.', $ip));
 				}
 			}
 		}
@@ -346,7 +346,7 @@ final class OutboundGuard {
 	public static function ipInCidr(string $ip, string $cidr): bool {
 		$parts = explode('/', $cidr, 2);
 
-		if (count($parts) !== 2 || !is_numeric($parts[1])) {
+		if (count($parts) !== 2 || preg_match('/^\d+$/', $parts[1]) !== 1) {
 			return false;
 		}
 
@@ -424,7 +424,7 @@ final class OutboundGuard {
 	}
 
 	/**
-	 * Convert IPv4-mapped IPv6 addresses (::ffff:a.b.c.d) to dotted-quad IPv4 before CIDR checks.
+	 * Convert IPv4-mapped (::ffff:a.b.c.d) and IPv4-compatible (::a.b.c.d) IPv6 addresses to dotted-quad IPv4 before CIDR checks.
 	 *
 	 * @param string $ip Raw IPv4 or IPv6 literal.
 	 * @return string
@@ -436,8 +436,23 @@ final class OutboundGuard {
 			return $ip;
 		}
 
-		if (substr($bin, 0, 12) === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff") {
-			$ipv4 = @inet_ntop(substr($bin, 12, 4));
+		$prefix = substr($bin, 0, 12);
+		$suffix = substr($bin, 12, 4);
+
+		if ($prefix === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff") {
+			$ipv4 = @inet_ntop($suffix);
+
+			if (is_string($ipv4)) {
+				return $ipv4;
+			}
+		}
+
+		// Deprecated IPv4-compatible IPv6 (::a.b.c.d), excluding :: (unspecified) and ::1 (loopback).
+		if ($prefix === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+			&& $suffix !== "\x00\x00\x00\x00"
+			&& $suffix !== "\x00\x00\x00\x01"
+		) {
+			$ipv4 = @inet_ntop($suffix);
 
 			if (is_string($ipv4)) {
 				return $ipv4;

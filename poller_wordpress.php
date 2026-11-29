@@ -42,7 +42,14 @@ $singleSite = '';
 
 foreach (array_slice($argv, 1) as $arg) {
 	if (strpos($arg, '--poller=') === 0) {
-		$pollerId = max(1, (int) substr($arg, 9));
+		$rawPoller = trim(substr($arg, 9));
+
+		if (preg_match('/^[1-9]\d*$/', $rawPoller) !== 1 || filter_var($rawPoller, FILTER_VALIDATE_INT) === false) {
+			fwrite(STDERR, sprintf("Invalid --poller value \"%s\": expected a positive integer.\n", $rawPoller));
+			exit(2);
+		}
+
+		$pollerId = (int) $rawPoller;
 	} elseif (strpos($arg, '--shard=') === 0) {
 		try {
 			$parsed     = \Somethingwithproof\WordPress\Metrics\AdaptivePollerSizer::parseShardSpec(substr($arg, 8));
@@ -54,10 +61,23 @@ foreach (array_slice($argv, 1) as $arg) {
 		}
 	} elseif (strpos($arg, '--site=') === 0) {
 		$singleSite = trim(substr($arg, 7));
+
+		if ($singleSite === '') {
+			fwrite(STDERR, "Invalid --site value: slug must not be empty.\n");
+			exit(2);
+		}
 	} elseif ($arg === '--dry-run') {
 		$dryRun = true;
 	} elseif (strpos($arg, '--format=') === 0) {
 		$format = strtolower(trim(substr($arg, 9)));
+
+		if ($format !== 'text' && $format !== 'json') {
+			fwrite(STDERR, sprintf("Unsupported --format value \"%s\": expected text or json.\n", $format));
+			exit(2);
+		}
+	} else {
+		fwrite(STDERR, sprintf("Unrecognized option \"%s\".\n", $arg));
+		exit(2);
 	}
 }
 

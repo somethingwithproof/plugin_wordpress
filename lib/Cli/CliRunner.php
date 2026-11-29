@@ -91,7 +91,7 @@ final class CliRunner {
 		$format   = strtolower($opts['format'] ?? 'yaml');
 		$settings = $this->currentSettings();
 		$doc      = [
-			'settings' => $settings->toConfigArray(),
+			'settings' => $settings->toExportConfigArray(),
 			'sites'    => $this->repository->exportSitesConfig(),
 		];
 

@@ -466,6 +466,7 @@ final class SiteMetrics {
 			'pluginsInactive'        => $this->pluginsInactive,
 			'pluginsUpdatesPending'  => $this->pluginsUpdatesPending,
 			'themesActive'           => $this->themesActive,
+			'themesInactive'         => $this->themesInactive,
 			'themesUpdatesPending'   => $this->themesUpdatesPending,
 			'updatesPending'         => $this->totalUpdatesPending(),
 			'cronOverdueCount'       => $this->cronOverdueCount,

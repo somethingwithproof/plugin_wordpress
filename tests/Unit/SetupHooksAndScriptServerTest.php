@@ -175,7 +175,10 @@ final class SetupHooksAndScriptServerTest extends TestCase {
 
 		// Poller bottom runs cleanly on poller 1 (0 sites on poller 1 -> fast no-op).
 		wordpress_poller_bottom();
-		$this->assertNotEmpty($GLOBALS['__wp_log']);
+		$logMessages = array_column($GLOBALS['__wp_log'], 'message');
+		$logText     = implode("\n", $logMessages);
+		$this->assertStringContainsString('polled=0', $logText);
+		$this->assertStringNotContainsString('Poller bottom skipped', $logText);
 
 		// Hook wrappers do not echo $context keys.
 		$checks = wordpress_doctor_register_checks(['mode' => 'run', 'plugin' => 'wordpress']);

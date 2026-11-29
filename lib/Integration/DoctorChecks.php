@@ -189,7 +189,18 @@ final class DoctorChecks {
 			];
 		}
 
-		if ($counts['autoload_crit_sites'] > 0 || $counts['cron_overdue_total'] >= 25) {
+		$hasCritCronLag = false;
+		$hasWarnCronLag = false;
+
+		foreach ($analysis['cronStalls'] as $stall) {
+			if ($stall['severity'] === 'critical') {
+				$hasCritCronLag = true;
+			} elseif ($stall['severity'] === 'warning') {
+				$hasWarnCronLag = true;
+			}
+		}
+
+		if ($counts['autoload_crit_sites'] > 0 || $counts['cron_overdue_total'] >= 25 || $hasCritCronLag) {
 			$cronCheck = [
 				'id'          => 'wordpress.cron_and_autoload',
 				'plugin'      => 'wordpress',
@@ -201,10 +212,11 @@ final class DoctorChecks {
 					'autoloadBloatSites' => $counts['autoload_bloat_sites'],
 					'autoloadCritSites'  => $counts['autoload_crit_sites'],
 					'cronOverdueTotal'   => $counts['cron_overdue_total'],
+					'cronStallSites'     => count($analysis['cronStalls']),
 				],
 				'remediation' => 'Audit wp_options where autoload=yes and restore system cron execution for wp-cron.php.',
 			];
-		} elseif ($counts['autoload_bloat_sites'] > 0 || $counts['cron_overdue_total'] > 0) {
+		} elseif ($counts['autoload_bloat_sites'] > 0 || $counts['cron_overdue_total'] > 0 || $hasWarnCronLag) {
 			$cronCheck = [
 				'id'          => 'wordpress.cron_and_autoload',
 				'plugin'      => 'wordpress',
@@ -216,6 +228,7 @@ final class DoctorChecks {
 					'autoloadBloatSites' => $counts['autoload_bloat_sites'],
 					'autoloadWarnSites'  => $counts['autoload_warn_sites'],
 					'cronOverdueTotal'   => $counts['cron_overdue_total'],
+					'cronStallSites'     => count($analysis['cronStalls']),
 				],
 				'remediation' => 'Prune stale transients from wp_options and verify WP-Cron scheduling cadence.',
 			];

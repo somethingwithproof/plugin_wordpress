@@ -157,14 +157,54 @@ final class PagesRenderer {
 			$html .= '<pre>' . html_escape((string) json_encode($probeResult->toArray(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) . '</pre>';
 		}
 
-		$drift = is_array($analysis['updateDrift'] ?? null) ? $analysis['updateDrift'] : [];
-		$html .= '<h3>' . html_escape(__('Update Drift, Cron Stalls & Autoload Bloat', 'wordpress')) . '</h3>';
-		$html .= '<p>' . html_escape(sprintf(
-			'Latest WP Core: %s | Sites behind core: %d | Total pending updates: %d',
+		$drift         = is_array($analysis['updateDrift'] ?? null) ? $analysis['updateDrift'] : [];
+		$cronStalls    = is_array($analysis['cronStalls'] ?? null) ? $analysis['cronStalls'] : [];
+		$autoloadBloat = is_array($analysis['autoloadBloat'] ?? null) ? $analysis['autoloadBloat'] : [];
+		$html         .= '<h3>' . html_escape(__('Update Drift, Cron Stalls & Autoload Bloat', 'wordpress')) . '</h3>';
+		$html         .= '<p>' . html_escape(sprintf(
+			'Latest WP Core: %s | Sites behind core: %d | Total pending updates: %d | Cron stall sites: %d | Autoload bloat sites: %d',
 			self::str($drift['latestWpVersion'] ?? 'n/a'),
 			self::intVal($drift['sitesBehindCore'] ?? 0),
-			self::intVal($drift['totalPending'] ?? 0)
+			self::intVal($drift['totalPending'] ?? 0),
+			count($cronStalls),
+			count($autoloadBloat)
 		)) . '</p>';
+
+		if ($cronStalls !== []) {
+			$html .= '<ul>';
+
+			foreach ($cronStalls as $stall) {
+				if (is_array($stall)) {
+					$html .= '<li>' . html_escape(sprintf(
+						'Cron stall (%s): %s - %d overdue, oldest lag %ds',
+						self::str($stall['severity'] ?? 'warning'),
+						self::str($stall['slug'] ?? ''),
+						self::intVal($stall['overdue'] ?? 0),
+						self::intVal($stall['oldestLagSec'] ?? 0)
+					)) . '</li>';
+				}
+			}
+
+			$html .= '</ul>';
+		}
+
+		if ($autoloadBloat !== []) {
+			$html .= '<ul>';
+
+			foreach ($autoloadBloat as $bloat) {
+				if (is_array($bloat)) {
+					$html .= '<li>' . html_escape(sprintf(
+						'Autoload bloat (%s): %s - %.1f KiB (%d rows)',
+						self::str($bloat['severity'] ?? 'warning'),
+						self::str($bloat['slug'] ?? ''),
+						self::intVal($bloat['bytes'] ?? 0) / 1024.0,
+						self::intVal($bloat['rows'] ?? 0)
+					)) . '</li>';
+				}
+			}
+
+			$html .= '</ul>';
+		}
 
 		return $html;
 	}
@@ -201,12 +241,12 @@ final class PagesRenderer {
 		$html .= '<form method="post" action="wordpress_admin.php">'
 			. $csrfHiddenField
 			. '<input type="hidden" name="action" value="save_site">'
-			. 'Slug: <input type="text" name="slug" required pattern="[a-z0-9][a-z0-9_-]{1,63}"> '
-			. 'Name: <input type="text" name="name" required maxlength="128"> '
-			. 'HTTPS URL: <input type="url" name="base_url" required placeholder="https://wp.example.com"> '
-			. 'Username: <input type="text" name="username" required maxlength="128"> '
-			. 'Poller ID: <input type="number" name="poller_id" min="1" value="1"> '
-			. 'Application Password (write-only): <input type="password" name="app_password" autocomplete="new-password"> '
+			. '<label for="wp_slug">' . html_escape(__('Slug:', 'wordpress')) . '</label> <input id="wp_slug" type="text" name="slug" required pattern="[a-z0-9][a-z0-9_\-]{1,63}"> '
+			. '<label for="wp_name">' . html_escape(__('Name:', 'wordpress')) . '</label> <input id="wp_name" type="text" name="name" required maxlength="128"> '
+			. '<label for="wp_base_url">' . html_escape(__('HTTPS URL:', 'wordpress')) . '</label> <input id="wp_base_url" type="url" name="base_url" required placeholder="https://wp.example.com" maxlength="255"> '
+			. '<label for="wp_username">' . html_escape(__('Username:', 'wordpress')) . '</label> <input id="wp_username" type="text" name="username" required maxlength="128"> '
+			. '<label for="wp_poller_id">' . html_escape(__('Poller ID:', 'wordpress')) . '</label> <input id="wp_poller_id" type="number" name="poller_id" min="1" value="1"> '
+			. '<label for="wp_app_password">' . html_escape(__('Application Password (write-only):', 'wordpress')) . '</label> <input id="wp_app_password" type="password" name="app_password" autocomplete="new-password"> '
 			. '<button type="submit">' . html_escape(__('Save Site', 'wordpress')) . '</button>'
 			. '</form>';
 

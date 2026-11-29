@@ -217,12 +217,12 @@ final class FleetAnalyzer {
 			$tlsExpiring = array_slice($tlsExpiring, 0, self::MAX_SUMMARY_ITEMS);
 		}
 
-		$latestWp        = self::highestVersion(array_keys($wpVersionCounts));
+		$latestWp        = self::highestVersion(array_map('strval', array_keys($wpVersionCounts)));
 		$sitesBehindCore = 0;
 
 		if ($latestWp !== '') {
 			foreach ($wpVersionCounts as $ver => $count) {
-				if (version_compare($ver, $latestWp, '<')) {
+				if (version_compare((string) $ver, $latestWp, '<')) {
 					$sitesBehindCore += $count;
 				}
 			}

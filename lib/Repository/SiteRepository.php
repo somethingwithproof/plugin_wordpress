@@ -23,6 +23,7 @@ namespace Somethingwithproof\WordPress\Repository;
 
 use Somethingwithproof\WordPress\Config\ConfigSchema;
 use Somethingwithproof\WordPress\Db\DbAdapter;
+use Somethingwithproof\WordPress\Db\TransactionalDbAdapter;
 use Somethingwithproof\WordPress\Metrics\SiteMetrics;
 use Somethingwithproof\WordPress\Security\SecretVault;
 
@@ -377,45 +378,70 @@ final class SiteRepository {
 	 * Replicate non-secret site rows for a remote poller onto a target remote DbAdapter.
 	 *
 	 * Explicitly syncs ONLY plugin_wordpress_sites rows for the target poller and NEVER
-	 * copies plugin_wordpress_secrets or keyfile data.
+	 * copies plugin_wordpress_secrets or keyfile data. Runs transactionally when supported
+	 * so any delete or insert failure rolls back and preserves the remote inventory.
 	 *
 	 * @param DbAdapter $remoteDb Remote collector database adapter.
 	 * @param int $pollerId Target remote poller ID.
 	 * @return int Number of non-secret site rows replicated.
+	 * @throws \RuntimeException When reading local sites or writing remote rows fails.
 	 */
 	public function replicateSitesToRemote(DbAdapter $remoteDb, int $pollerId): int {
-		$rows = $this->listSites($pollerId, false);
-		$remoteDb->execute('DELETE FROM plugin_wordpress_sites WHERE poller_id = ?', [$pollerId]);
-		$count = 0;
+		$rows          = $this->listSites($pollerId, false);
+		$inTransaction = $remoteDb instanceof TransactionalDbAdapter && $remoteDb->beginTransaction();
 
-		foreach ($rows as $row) {
-			$ok = $remoteDb->execute(
-				'REPLACE INTO plugin_wordpress_sites (id, slug, name, base_url, username, telemetry_path, poller_id, enabled, verify_tls, allow_private_ip, timeout_connect, timeout_read, apdex_t_ms, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-				[
-					(int) $row['id'],
-					(string) $row['slug'],
-					(string) $row['name'],
-					(string) $row['base_url'],
-					(string) $row['username'],
-					(string) $row['telemetry_path'],
-					(int) $row['poller_id'],
-					(bool) $row['enabled'] ? 1 : 0,
-					(bool) $row['verify_tls'] ? 1 : 0,
-					(bool) $row['allow_private_ip'] ? 1 : 0,
-					(int) $row['timeout_connect'],
-					(int) $row['timeout_read'],
-					(int) $row['apdex_t_ms'],
-					(int) $row['created_at'],
-					(int) $row['updated_at'],
-				]
-			);
+		try {
+			if (!$remoteDb->execute('DELETE FROM plugin_wordpress_sites WHERE poller_id = ?', [$pollerId])) {
+				throw new \RuntimeException(sprintf('Failed to clear remote site inventory for poller %d.', $pollerId));
+			}
 
-			if ($ok) {
+			$count = 0;
+
+			foreach ($rows as $row) {
+				$ok = $remoteDb->execute(
+					'REPLACE INTO plugin_wordpress_sites (id, slug, name, base_url, username, telemetry_path, poller_id, enabled, verify_tls, allow_private_ip, timeout_connect, timeout_read, apdex_t_ms, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+					[
+						(int) $row['id'],
+						(string) $row['slug'],
+						(string) $row['name'],
+						(string) $row['base_url'],
+						(string) $row['username'],
+						(string) $row['telemetry_path'],
+						(int) $row['poller_id'],
+						(bool) $row['enabled'] ? 1 : 0,
+						(bool) $row['verify_tls'] ? 1 : 0,
+						(bool) $row['allow_private_ip'] ? 1 : 0,
+						(int) $row['timeout_connect'],
+						(int) $row['timeout_read'],
+						(int) $row['apdex_t_ms'],
+						(int) $row['created_at'],
+						(int) $row['updated_at'],
+					]
+				);
+
+				if (!$ok) {
+					throw new \RuntimeException(sprintf('Failed to replicate site "%s" to remote poller %d.', (string) $row['slug'], $pollerId));
+				}
+
 				$count++;
 			}
-		}
 
-		return $count;
+			if ($inTransaction && !$remoteDb->commit()) {
+				throw new \RuntimeException(sprintf('Failed to commit remote site replication for poller %d.', $pollerId));
+			}
+
+			return $count;
+		} catch (\Throwable $error) {
+			if ($inTransaction) {
+				$remoteDb->rollBack();
+			}
+
+			if ($error instanceof \RuntimeException) {
+				throw $error;
+			}
+
+			throw new \RuntimeException($error->getMessage(), 0, $error);
+		}
 	}
 
 	/**

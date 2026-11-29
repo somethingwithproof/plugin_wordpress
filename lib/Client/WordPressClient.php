@@ -121,13 +121,29 @@ final class WordPressClient {
 			}
 
 			$discovery = self::parseDiscoveryPayload($discoveryResp->body, $discoveryResp->headers);
+
+			if (!$discovery['validIndex']) {
+				return SiteMetrics::unreachable(
+					$slug,
+					$name,
+					$baseUrl,
+					$pollerId,
+					'Discovery endpoint did not return a valid WordPress REST index.',
+					$polledAt,
+					$apdexTMs,
+					$discoveryResp->ttfbMs,
+					$tlsExpiryDays
+				);
+			}
 		} catch (SecurityException $error) {
+			$knownSecrets = is_string($applicationPassword) && $applicationPassword !== '' ? [$applicationPassword] : [];
+
 			return SiteMetrics::unreachable(
 				$slug,
 				$name,
 				$baseUrl,
 				$pollerId,
-				Log::sanitize($error->getMessage()),
+				Log::sanitize($error->getMessage(), $knownSecrets),
 				$polledAt,
 				$apdexTMs
 			);
@@ -313,7 +329,7 @@ final class WordPressClient {
 	 *
 	 * @param string $json Raw /wp-json/ response body.
 	 * @param array<string, string> $headers Lowercase-keyed HTTP response headers.
-	 * @return array{siteName: string, wpVersion: string, namespaces: list<string>, xmlrpcExposed: bool, restUsersExposed: bool}
+	 * @return array{validIndex: bool, siteName: string, wpVersion: string, namespaces: list<string>, xmlrpcExposed: bool, restUsersExposed: bool}
 	 */
 	public static function parseDiscoveryPayload(string $json, array $headers = []): array {
 		$data = self::decodeJsonObject($json);
@@ -351,7 +367,14 @@ final class WordPressClient {
 			$restUsersExposed = true;
 		}
 
+		$hasRoutes  = isset($data['routes']) && is_array($data['routes']);
+		$validIndex = $namespaces !== []
+			|| $hasRoutes
+			|| $wpVersion !== ''
+			|| (isset($data['generator']) && is_string($data['generator']) && stripos($data['generator'], 'wordpress') !== false);
+
 		return [
+			'validIndex'       => $validIndex,
 			'siteName'         => $siteName,
 			'wpVersion'        => $wpVersion,
 			'namespaces'       => $namespaces,
@@ -407,7 +430,19 @@ final class WordPressClient {
 			}
 
 			if (is_numeric($entry['raw'] ?? null)) {
-				$total += max(0, (int) $entry['raw']);
+				$rawFloat = (float) $entry['raw'];
+
+				if (!is_finite($rawFloat) || $rawFloat < 0.0 || $rawFloat > (float) PHP_INT_MAX) {
+					return 0;
+				}
+
+				$add = (int) $entry['raw'];
+
+				if ($add < 0 || $add > PHP_INT_MAX - $total) {
+					return 0;
+				}
+
+				$total += $add;
 			}
 		}
 

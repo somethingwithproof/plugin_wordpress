@@ -87,7 +87,7 @@ final class CascProvider {
 			'slug'          => self::SLUG,
 			'schemaVersion' => ConfigSchema::SCHEMA_VERSION,
 			'export'        => static function (array $options = []) use ($settingsProvider, $repoProvider): array {
-				$out          = $settingsProvider()->toConfigArray();
+				$out          = $settingsProvider()->toExportConfigArray();
 				$out['sites'] = $repoProvider()->exportSitesConfig();
 
 				return $out;
@@ -115,6 +115,16 @@ final class CascProvider {
 	public static function computePlan(array $desired, Settings $currentSettings, SiteRepository $repository): array {
 		$errors = ConfigSchema::validate($desired);
 
+		if ($errors === []) {
+			$settingUpdates = $desired;
+			unset($settingUpdates['sites']);
+
+			if ($settingUpdates !== []) {
+				$merged = array_merge($currentSettings->toConfigArray(), $settingUpdates);
+				$errors = ConfigSchema::validate($merged);
+			}
+		}
+
 		if ($errors !== []) {
 			return array_map(
 				static fn (string $msg): array => [
@@ -126,14 +136,15 @@ final class CascProvider {
 			);
 		}
 
-		$current = $currentSettings->toConfigArray();
+		$current        = $currentSettings->toConfigArray();
+		$settingUpdates = $desired;
+		unset($settingUpdates['sites']);
+		$effectiveSettings = $settingUpdates !== []
+			? Settings::fromRow(array_merge($current, $settingUpdates))->toConfigArray()
+			: $current;
 		$actions = [];
 
-		foreach ($desired as $field => $targetValue) {
-			if ($field === 'sites') {
-				continue;
-			}
-
+		foreach ($effectiveSettings as $field => $targetValue) {
 			$liveValue = $current[$field] ?? null;
 
 			if ($liveValue !== $targetValue) {
@@ -168,9 +179,10 @@ final class CascProvider {
 					];
 				} else {
 					$currentSite = $existingBySlug[$slug];
+					$mergedSite  = array_merge($currentSite, $candidate);
 					$changed     = [];
 
-					foreach ($candidate as $k => $v) {
+					foreach ($mergedSite as $k => $v) {
 						if (($currentSite[$k] ?? null) !== $v) {
 							$changed[$k] = ['before' => $currentSite[$k] ?? null, 'after' => $v];
 						}
@@ -207,7 +219,13 @@ final class CascProvider {
 		callable $settingsWriter,
 		SiteRepository $repository,
 	): array {
-		$errors = ConfigSchema::validate($desired);
+		$errors         = ConfigSchema::validate($desired);
+		$settingUpdates = $desired;
+		unset($settingUpdates['sites']);
+
+		if ($errors === [] && $settingUpdates !== []) {
+			$errors = ConfigSchema::validate(array_merge($currentSettings->toConfigArray(), $settingUpdates));
+		}
 
 		if ($errors !== []) {
 			return [
@@ -229,9 +247,6 @@ final class CascProvider {
 			];
 		}
 
-		$settingUpdates = $desired;
-		unset($settingUpdates['sites']);
-
 		$ok = true;
 
 		if ($settingUpdates !== []) {
@@ -246,6 +261,12 @@ final class CascProvider {
 				if (is_array($site)) {
 					/** @var array<string, mixed> $typedSite */
 					$typedSite = $site;
+					$slug      = is_string($typedSite['slug'] ?? null) ? $typedSite['slug'] : '';
+					$existing  = $slug !== '' ? $repository->findSite($slug) : null;
+
+					if ($existing !== null) {
+						$typedSite = array_merge($existing, $typedSite);
+					}
 
 					if ($repository->upsertSite($typedSite)) {
 						$sitesApplied++;

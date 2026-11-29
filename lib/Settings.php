@@ -65,6 +65,11 @@ final class Settings {
 	];
 
 	/**
+	 * Maximum HTTP response body size in bytes (always bounded to 64 KiB..2 MiB).
+	 */
+	public readonly int $maxResponseBytes;
+
+	/**
 	 * Construct a validated Settings value object.
 	 *
 	 * @param string $vaultKeyFile Absolute path to the external 256-bit AES-GCM vault keyfile.
@@ -91,7 +96,7 @@ final class Settings {
 		public readonly int $pollInterval = 300,
 		public readonly int $connectTimeout = 5,
 		public readonly int $readTimeout = 10,
-		public readonly int $maxResponseBytes = self::DEFAULT_MAX_RESPONSE_BYTES,
+		int $maxResponseBytes = self::DEFAULT_MAX_RESPONSE_BYTES,
 		public readonly string $allowlistHosts = '',
 		public readonly string $allowlistCidrs = '',
 		public readonly int $defaultApdexTMs = 500,
@@ -106,6 +111,7 @@ final class Settings {
 		public readonly string $userAgent = 'Cacti-Plugin-WordPress/0.1.0',
 		public readonly bool $uninstallKeepTables = false,
 	) {
+		$this->maxResponseBytes = max(65536, min(self::DEFAULT_MAX_RESPONSE_BYTES, $maxResponseBytes));
 	}
 
 	/**
@@ -147,7 +153,8 @@ final class Settings {
 		}
 
 		$userAgent = self::stringVal($row['wordpress_user_agent'] ?? '', 'Cacti-Plugin-WordPress/0.1.0');
-		$userAgent = $userAgent !== '' ? substr($userAgent, 0, 128) : 'Cacti-Plugin-WordPress/0.1.0';
+		$userAgent = trim(substr($userAgent, 0, 128));
+		$userAgent = $userAgent !== '' ? $userAgent : 'Cacti-Plugin-WordPress/0.1.0';
 		$keep      = self::boolVal($row['wordpress_uninstall_keep_tables'] ?? false);
 
 		return new self(
@@ -216,6 +223,20 @@ final class Settings {
 			'wordpress_user_agent'            => $this->userAgent,
 			'wordpress_uninstall_keep_tables' => $this->uninstallKeepTables,
 		];
+	}
+
+	/**
+	 * Convert Settings to a portable declarative Config array for CasC/CLI export.
+	 *
+	 * Excludes collector-local filesystem paths (wordpress_vault_key_file) and secrets.
+	 *
+	 * @return array<string, bool|int|string>
+	 */
+	public function toExportConfigArray(): array {
+		$config = $this->toConfigArray();
+		unset($config['wordpress_vault_key_file']);
+
+		return $config;
 	}
 
 	/**
