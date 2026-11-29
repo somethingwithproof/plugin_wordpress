@@ -192,7 +192,7 @@ final class SiteRepository {
 				ttfb_ms, ttfb_p95_ms, apdex_score,
 				health_good, health_recommended, health_critical,
 				plugins_active, plugins_inactive, plugins_updates,
-				themes_active, themes_updates,
+				themes_active, themes_inactive, themes_updates,
 				cron_overdue, cron_oldest_lag_sec,
 				autoload_bytes, autoload_rows,
 				object_cache_hit_ratio, opcache_hit_ratio, opcache_memory_used_pct,
@@ -200,7 +200,7 @@ final class SiteRepository {
 				tls_expiry_days, http_error_rate_pct,
 				xmlrpc_exposed, rest_users_exposed,
 				details_json, last_error, polled_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
 			[
 				$metrics->slug,
 				$metrics->pollerId,
@@ -217,6 +217,7 @@ final class SiteRepository {
 				$metrics->pluginsInactive,
 				$metrics->pluginsUpdatesPending,
 				$metrics->themesActive,
+				$metrics->themesInactive,
 				$metrics->themesUpdatesPending,
 				$metrics->cronOverdueCount,
 				$metrics->cronOldestLagSeconds,

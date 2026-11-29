@@ -28,10 +28,19 @@ if ($cactiRoot === '' || !is_file($cactiRoot . '/include/cli_check.php')) {
 $previousCwd = getcwd();
 chdir($cactiRoot);
 
+$bootstrapCompleted = false;
+register_shutdown_function(static function () use (&$bootstrapCompleted): void {
+	if (!$bootstrapCompleted) {
+		fwrite(STDERR, "Integration bootstrap aborted prematurely before completing Cacti initialization.\n");
+		exit(1);
+	}
+});
+
 require_once $cactiRoot . '/include/cli_check.php';
 require_once dirname(__DIR__) . '/setup.php';
 require_once dirname(__DIR__) . '/scripts/ss_wordpress_stats.php';
 wordpress_boot();
+$bootstrapCompleted = true;
 
 if (is_string($previousCwd)) {
 	chdir($previousCwd);

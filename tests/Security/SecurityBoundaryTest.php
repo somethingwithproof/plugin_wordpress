@@ -286,6 +286,24 @@ final class SecurityBoundaryTest extends TestCase {
 		$knownSanitized = Log::sanitize('Leaked custompass1234', ['custompass1234']);
 		$this->assertStringNotContainsString('custompass1234', $knownSanitized);
 
+		// Known secret containing tabs/newlines must be redacted BEFORE whitespace normalization.
+		$tabSecret      = "Zx9Q \tLm2P Rr4T Ww8K Vv1N Bb6M";
+		$tabSanitized   = Log::sanitize('Auth failed for ' . $tabSecret, [$tabSecret]);
+		$this->assertStringNotContainsString('Zx9Q', $tabSanitized);
+		$this->assertStringNotContainsString('Lm2P', $tabSanitized);
+
+		// Alibaba metadata endpoint 100.100.100.200 is unconditionally blocked even with CGNAT allowlist + private opt-in.
+		$cgnatGuard = new OutboundGuard(allowlistCidrs: ['100.64.0.0/10'], dnsResolver: static fn (string $h): array => ['100.100.100.200']);
+		$this->assertTrue($cgnatGuard->isAlwaysBlockedMetadataIp('100.100.100.200'));
+		$this->assertTrue($cgnatGuard->isAlwaysBlockedMetadataIp('::ffff:100.100.100.200'));
+
+		try {
+			$cgnatGuard->validateUrl('https://100.100.100.200/latest/meta-data/', true);
+			$this->fail('Expected Alibaba metadata IP to be unconditionally blocked.');
+		} catch (SecurityException) {
+			$this->addToAssertionCount(1);
+		}
+
 		// ConfigSchema rejects raw password fields and XML DOCTYPE XXE payloads.
 		$schemaErrors = ConfigSchema::validateSite([
 			'slug'         => 'bad-site',

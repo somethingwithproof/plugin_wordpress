@@ -29,7 +29,7 @@ final class Schema {
 	/**
 	 * Current database schema version.
 	 */
-	public const VERSION = 1;
+	public const VERSION = 2;
 
 	/**
 	 * Cacti plugin hooks registered by plugin_wordpress.
@@ -127,6 +127,22 @@ final class Schema {
 
 			if (!$this->tableExists($table)) {
 				Log::error(sprintf('Unable to create table %s; schema left at version %d', $table, $from));
+
+				return false;
+			}
+		}
+
+		// Upgrade existing v1 snapshot tables that predate the themes_inactive column.
+		if (!$this->columnExists('plugin_wordpress_snapshots', 'themes_inactive')) {
+			$added = db_execute_prepared(
+				'ALTER TABLE plugin_wordpress_snapshots ADD COLUMN themes_inactive int(10) unsigned NOT NULL DEFAULT 0 AFTER themes_active',
+				[],
+				true,
+				$this->connection
+			);
+
+			if (!$added) {
+				Log::error(sprintf('Unable to add themes_inactive column to plugin_wordpress_snapshots; schema left at version %d', $from));
 
 				return false;
 			}
@@ -279,6 +295,26 @@ final class Schema {
 	}
 
 	/**
+	 * Check whether a column exists on a plugin table in the active MariaDB schema.
+	 *
+	 * @param string $table Unquoted table name.
+	 * @param string $column Unquoted column name.
+	 * @return bool
+	 */
+	private function columnExists(string $table, string $column): bool {
+		/** @var mixed $count */
+		$count = db_fetch_cell_prepared(
+			'SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+			[$table, $column],
+			'',
+			true,
+			$this->connection
+		);
+
+		return is_numeric($count) && (int) $count > 0;
+	}
+
+	/**
 	 * Return Cacti api_plugin_db_table_create() definitions for all plugin_wordpress tables.
 	 *
 	 * @return array<string, array<string, mixed>>
@@ -344,6 +380,7 @@ final class Schema {
 					['name' => 'plugins_inactive', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
 					['name' => 'plugins_updates', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
 					['name' => 'themes_active', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
+					['name' => 'themes_inactive', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
 					['name' => 'themes_updates', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
 					['name' => 'cron_overdue', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
 					['name' => 'cron_oldest_lag_sec', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],

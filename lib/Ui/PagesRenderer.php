@@ -157,17 +157,20 @@ final class PagesRenderer {
 			$html .= '<pre>' . html_escape((string) json_encode($probeResult->toArray(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) . '</pre>';
 		}
 
-		$drift         = is_array($analysis['updateDrift'] ?? null) ? $analysis['updateDrift'] : [];
-		$cronStalls    = is_array($analysis['cronStalls'] ?? null) ? $analysis['cronStalls'] : [];
-		$autoloadBloat = is_array($analysis['autoloadBloat'] ?? null) ? $analysis['autoloadBloat'] : [];
-		$html         .= '<h3>' . html_escape(__('Update Drift, Cron Stalls & Autoload Bloat', 'wordpress')) . '</h3>';
-		$html         .= '<p>' . html_escape(sprintf(
+		$counts          = is_array($analysis['counts'] ?? null) ? $analysis['counts'] : [];
+		$drift           = is_array($analysis['updateDrift'] ?? null) ? $analysis['updateDrift'] : [];
+		$cronStalls      = is_array($analysis['cronStalls'] ?? null) ? $analysis['cronStalls'] : [];
+		$autoloadBloat   = is_array($analysis['autoloadBloat'] ?? null) ? $analysis['autoloadBloat'] : [];
+		$cronStallCount  = isset($counts['cron_stall_sites']) ? self::intVal($counts['cron_stall_sites']) : count($cronStalls);
+		$autoloadCount   = isset($counts['autoload_bloat_sites']) ? self::intVal($counts['autoload_bloat_sites']) : count($autoloadBloat);
+		$html           .= '<h3>' . html_escape(__('Update Drift, Cron Stalls & Autoload Bloat', 'wordpress')) . '</h3>';
+		$html           .= '<p>' . html_escape(sprintf(
 			'Latest WP Core: %s | Sites behind core: %d | Total pending updates: %d | Cron stall sites: %d | Autoload bloat sites: %d',
 			self::str($drift['latestWpVersion'] ?? 'n/a'),
 			self::intVal($drift['sitesBehindCore'] ?? 0),
 			self::intVal($drift['totalPending'] ?? 0),
-			count($cronStalls),
-			count($autoloadBloat)
+			$cronStallCount,
+			$autoloadCount
 		)) . '</p>';
 
 		if ($cronStalls !== []) {

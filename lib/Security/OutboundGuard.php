@@ -289,6 +289,7 @@ final class OutboundGuard {
 
 		return $normalized === '169.254.169.254'
 			|| $normalized === '169.254.170.2'
+			|| $normalized === '100.100.100.200'
 			|| self::ipInCidr($normalized, 'fd00:ec2::/32');
 	}
 

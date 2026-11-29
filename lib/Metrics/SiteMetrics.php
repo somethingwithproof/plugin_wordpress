@@ -314,7 +314,7 @@ final class SiteMetrics {
 			is_numeric($row['plugins_inactive'] ?? null) ? (int) $row['plugins_inactive'] : 0,
 			is_numeric($row['plugins_updates'] ?? null) ? (int) $row['plugins_updates'] : 0,
 			is_numeric($row['themes_active'] ?? null) ? (int) $row['themes_active'] : 0,
-			0,
+			is_numeric($row['themes_inactive'] ?? null) ? (int) $row['themes_inactive'] : 0,
 			is_numeric($row['themes_updates'] ?? null) ? (int) $row['themes_updates'] : 0,
 			is_numeric($row['cron_overdue'] ?? null) ? (int) $row['cron_overdue'] : 0,
 			is_numeric($row['cron_oldest_lag_sec'] ?? null) ? (int) $row['cron_oldest_lag_sec'] : 0,

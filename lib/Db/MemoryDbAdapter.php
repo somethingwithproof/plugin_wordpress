@@ -194,6 +194,7 @@ final class MemoryDbAdapter implements TransactionalDbAdapter {
 				plugins_inactive INTEGER NOT NULL DEFAULT 0,
 				plugins_updates INTEGER NOT NULL DEFAULT 0,
 				themes_active INTEGER NOT NULL DEFAULT 0,
+				themes_inactive INTEGER NOT NULL DEFAULT 0,
 				themes_updates INTEGER NOT NULL DEFAULT 0,
 				cron_overdue INTEGER NOT NULL DEFAULT 0,
 				cron_oldest_lag_sec INTEGER NOT NULL DEFAULT 0,

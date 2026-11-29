@@ -69,20 +69,29 @@ final class Log {
 	 * @return string Redacted single-line log string.
 	 */
 	public static function sanitize(string $message, array $knownSecrets = []): string {
-		$clean = preg_replace('/[\r\n\t]+/', ' ', $message) ?? $message;
+		$clean = $message;
 
 		foreach ($knownSecrets as $secret) {
 			if ($secret === '') {
 				continue;
 			}
 
-			$clean    = str_replace($secret, '[REDACTED_APP_PASSWORD]', $clean);
+			$clean = str_replace($secret, '[REDACTED_APP_PASSWORD]', $clean);
+
+			$normalizedSecret = preg_replace('/[\r\n\t]+/', ' ', $secret) ?? $secret;
+
+			if ($normalizedSecret !== $secret) {
+				$clean = str_replace($normalizedSecret, '[REDACTED_APP_PASSWORD]', $clean);
+			}
+
 			$stripped = preg_replace('/\s+/', '', $secret) ?? '';
 
 			if ($stripped !== '' && $stripped !== $secret) {
 				$clean = str_replace($stripped, '[REDACTED_APP_PASSWORD]', $clean);
 			}
 		}
+
+		$clean = preg_replace('/[\r\n\t]+/', ' ', $clean) ?? $clean;
 
 		$clean = preg_replace('/Authorization:\s*Basic\s+[A-Za-z0-9+\/=]+/i', 'Authorization: Basic [REDACTED]', $clean) ?? $clean;
 		$clean = preg_replace('/Authorization:\s*Bearer\s+\S+/i', 'Authorization: Bearer [REDACTED]', $clean) ?? $clean;

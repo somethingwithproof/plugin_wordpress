@@ -185,10 +185,11 @@ final class YamlXmlCodec {
 	 * @return array{settings: array<string, mixed>, sites: list<array<string, mixed>>}
 	 */
 	private static function decodeYaml(string $yaml): array {
-		$settings    = [];
-		$sites       = [];
-		$section     = '';
-		$currentSite = null;
+		$settings       = [];
+		$sites          = [];
+		$section        = '';
+		$settingsIndent = null;
+		$currentSite    = null;
 
 		foreach (preg_split('/\r\n|\n|\r/', $yaml) ?: [] as $lineNo => $rawLine) {
 			$line = rtrim($rawLine);
@@ -204,7 +205,8 @@ final class YamlXmlCodec {
 				}
 
 				if (preg_match('/^([A-Za-z0-9_]+):\s*(.*)$/', $line, $m) === 1) {
-					$section = $m[1];
+					$section        = $m[1];
+					$settingsIndent = null;
 
 					if ($section === 'sites' && trim($m[2]) === '[]') {
 						$sites = [];
@@ -216,8 +218,16 @@ final class YamlXmlCodec {
 				throw new \InvalidArgumentException(sprintf('Malformed YAML top-level line %d.', $lineNo + 1));
 			}
 
-			if ($section === 'settings' && preg_match('/^ {2,}([A-Za-z0-9_]+):\s*(.*)$/', $line, $m) === 1) {
-				$settings[$m[1]] = self::parseYamlScalar($m[2]);
+			if ($section === 'settings' && preg_match('/^( {2,})([A-Za-z0-9_]+):\s*(.*)$/', $line, $m) === 1) {
+				$indent = strlen($m[1]);
+
+				if ($settingsIndent === null) {
+					$settingsIndent = $indent;
+				} elseif ($indent !== $settingsIndent) {
+					throw new \InvalidArgumentException(sprintf('Inconsistent YAML indentation on line %d in section "settings".', $lineNo + 1));
+				}
+
+				$settings[$m[2]] = self::parseYamlScalar($m[3]);
 
 				continue;
 			}
@@ -270,6 +280,10 @@ final class YamlXmlCodec {
 
 			if ($doc === false) {
 				throw new \InvalidArgumentException('Malformed XML configuration document.');
+			}
+
+			if ($doc->getName() !== 'wordpressFleetConfig') {
+				throw new \InvalidArgumentException(sprintf('Unexpected XML root element "<%s>"; expected "<wordpressFleetConfig>".', $doc->getName()));
 			}
 
 			$settings = [];
@@ -386,7 +400,13 @@ final class YamlXmlCodec {
 				throw new \InvalidArgumentException(sprintf('Invalid XML integer value "%s".', $trimmed));
 			}
 
-			return (int) $trimmed;
+			$parsed = ($trimmed === '0' || $trimmed === '-0') ? 0 : filter_var($trimmed, FILTER_VALIDATE_INT);
+
+			if ($parsed === false) {
+				throw new \InvalidArgumentException(sprintf('XML integer value "%s" is outside the PHP integer range.', $trimmed));
+			}
+
+			return $parsed;
 		}
 
 		return $raw;

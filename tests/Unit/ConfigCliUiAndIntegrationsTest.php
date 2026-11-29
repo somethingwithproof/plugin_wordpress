@@ -283,7 +283,22 @@ final class ConfigCliUiAndIntegrationsTest extends TestCase {
 	 * @return void
 	 */
 	private function assertSchemaClosedAndBounded(array $schema, string $path): void {
-		$type = is_array($schema['type'] ?? null) ? ($schema['type'][0] ?? null) : ($schema['type'] ?? null);
+		$allowedTypes = ['string', 'integer', 'number', 'boolean', 'array', 'object', 'null'];
+		$rawType      = $schema['type'] ?? null;
+
+		if (is_string($rawType)) {
+			$this->assertContains($rawType, $allowedTypes, $path . ' has unsupported JSON Schema type: ' . $rawType);
+			$type = $rawType;
+		} elseif (is_array($rawType) && $rawType !== [] && array_is_list($rawType)) {
+			foreach ($rawType as $t) {
+				$this->assertIsString($t, $path . ' type union entry must be string');
+				$this->assertContains($t, $allowedTypes, $path . ' has unsupported JSON Schema union type: ' . $t);
+			}
+
+			$type = $rawType[0];
+		} else {
+			$this->fail($path . ' must declare a valid JSON Schema type string or non-empty list of type strings.');
+		}
 
 		if ($type === 'object') {
 			$this->assertArrayHasKey('properties', $schema, $path . ' missing properties');
@@ -304,7 +319,6 @@ final class ConfigCliUiAndIntegrationsTest extends TestCase {
 		if ($type === 'array') {
 			$this->assertArrayHasKey('items', $schema, $path . ' missing items');
 			$this->assertIsArray($schema['items'], $path . ' items must be an array schema');
-			$this->assertArrayHasKey('type', $schema['items'], $path . ' items missing type');
 			$this->assertArrayHasKey('maxItems', $schema, $path . ' missing maxItems');
 			$this->assertIsInt($schema['maxItems'], $path . ' maxItems must be int');
 			$this->assertGreaterThanOrEqual(0, $schema['maxItems'], $path . ' maxItems must be nonnegative');

@@ -153,7 +153,23 @@ final class CliRunner {
 			return ['exitCode' => 1, 'stdout' => '', 'stderr' => "Validation failed:\n- " . implode("\n- ", $errors) . "\n"];
 		}
 
-		$actions  = CascProvider::computePlan($desired, $this->currentSettings(), $this->repository);
+		$actions   = CascProvider::computePlan($desired, $this->currentSettings(), $this->repository);
+		$planErrs  = [];
+
+		foreach ($actions as $action) {
+			if (($action['operation'] ?? '') === 'error') {
+				$planErrs[] = is_string($action['message'] ?? null) ? $action['message'] : 'Merged configuration validation failed.';
+			}
+		}
+
+		if ($planErrs !== []) {
+			return [
+				'exitCode' => 1,
+				'stdout'   => '',
+				'stderr'   => "Validation failed:\n- " . implode("\n- ", $planErrs) . "\n",
+			];
+		}
+
 		$planHash = YamlXmlCodec::planHash($desired, $actions);
 		$payload  = [
 			'planHash' => $planHash,
@@ -254,7 +270,18 @@ final class CliRunner {
 	 */
 	private function cmdHealth(array $opts): array {
 		$format   = strtolower($opts['format'] ?? 'text');
-		$pollerId = isset($opts['poller']) && is_numeric($opts['poller']) ? max(1, (int) $opts['poller']) : null;
+		$pollerId = null;
+
+		if (array_key_exists('poller', $opts)) {
+			$rawPoller = trim($opts['poller']);
+
+			if (preg_match('/^[1-9]\d*$/', $rawPoller) !== 1 || (int) $rawPoller > 65535) {
+				return ['exitCode' => 2, 'stdout' => '', 'stderr' => "Invalid --poller value (expected integer between 1 and 65535).\n"];
+			}
+
+			$pollerId = (int) $rawPoller;
+		}
+
 		$analysis = (new FleetAnalyzer($this->currentSettings()))->analyze($this->repository->loadSnapshots($pollerId));
 
 		if ($format === 'json') {
@@ -343,7 +370,11 @@ final class CliRunner {
 	private function loadConfigDocument(array $opts, ?string $stdinContent): array {
 		$raw = $stdinContent;
 
-		if (isset($opts['file']) && $opts['file'] !== '') {
+		if (array_key_exists('file', $opts)) {
+			if (trim($opts['file']) === '') {
+				throw new \RuntimeException('Missing value for --file option.');
+			}
+
 			if (!is_file($opts['file']) || !is_readable($opts['file'])) {
 				throw new \RuntimeException(sprintf('Unable to read config file "%s".', $opts['file']));
 			}
@@ -419,6 +450,8 @@ final class CliRunner {
 				$opts[$k] = $v;
 			} elseif (($i + 1) < $count && !str_starts_with($tokens[$i + 1], '--')) {
 				$opts[$body] = $tokens[++$i];
+			} elseif (in_array($body, ['file', 'format', 'confirm', 'poller', 'site'], true)) {
+				$opts[$body] = '';
 			} else {
 				$opts[$body] = '1';
 			}

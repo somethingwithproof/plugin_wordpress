@@ -219,42 +219,39 @@ function wordpress_save_settings(\Somethingwithproof\WordPress\Settings $setting
 		return false;
 	}
 
-	$map      = $settings->toCactiSettingsMap();
-	$started  = (bool) db_execute_prepared('START TRANSACTION', array());
-	$written  = array();
+	$map = $settings->toCactiSettingsMap();
 
-	foreach ($map as $name => $value) {
-		$ok = db_execute_prepared(
-			'REPLACE INTO settings (name, value) VALUES (?, ?)',
-			array($name, $value)
-		);
-
-		if (!$ok) {
-			if ($started) {
-				db_execute_prepared('ROLLBACK', array());
-			} else {
-				foreach ($written as $writtenKey => $writtenVal) {
-					if (is_array($config) && isset($config['config_options_array']) && is_array($config['config_options_array'])) {
-						$config['config_options_array'][$writtenKey] = $writtenVal;
-					}
-				}
-			}
-
-			return false;
-		}
-
-		$written[$name] = $value;
+	if ($map === array()) {
+		return true;
 	}
 
-	if ($started && !db_execute_prepared('COMMIT', array())) {
-		db_execute_prepared('ROLLBACK', array());
+	// Execute a single multi-row REPLACE statement so all settings persist atomically even if
+	// Cacti's db_execute_prepared() retries the statement after an InnoDB deadlock (error 1213).
+	$placeholders = array();
+	$params       = array();
 
+	foreach ($map as $name => $value) {
+		$placeholders[] = '(?, ?)';
+		$params[]       = $name;
+		$params[]       = $value;
+	}
+
+	$ok = db_execute_prepared(
+		'REPLACE INTO settings (name, value) VALUES ' . implode(', ', $placeholders),
+		$params
+	);
+
+	if (!$ok) {
 		return false;
 	}
 
-	if (is_array($config) && isset($config['config_options_array']) && is_array($config['config_options_array'])) {
-		foreach ($written as $name => $value) {
+	foreach ($map as $name => $value) {
+		if (is_array($config) && isset($config['config_options_array']) && is_array($config['config_options_array'])) {
 			$config['config_options_array'][$name] = $value;
+		}
+
+		if (isset($_SESSION['sess_config_array']) && is_array($_SESSION['sess_config_array'])) {
+			$_SESSION['sess_config_array'][$name] = $value;
 		}
 	}
 
@@ -530,16 +527,25 @@ function wordpress_poller_bottom(): void {
 		$budgetSec = max(30, min(240, (int) floor(wordpress_settings()->pollInterval * 0.7)));
 		$result    = wordpress_poller()->pollFleet($pollerId, 1, 1, false, $budgetSec);
 		\Somethingwithproof\WordPress\Log::info(sprintf(
-			'Poller %d completed: polled=%d skipped=%d healthy=%d degraded=%d critical=%d concurrency=%d duration=%.2fms',
+			'Poller %d completed: polled=%d skipped=%d saveFailures=%d healthy=%d degraded=%d critical=%d concurrency=%d duration=%.2fms',
 			$pollerId,
 			$result['polled'],
 			$result['skipped'],
+			$result['saveFailures'],
 			$result['healthy'],
 			$result['degraded'],
 			$result['critical'],
 			$result['sizing']['recommendedConcurrency'],
 			$result['durationMs']
 		));
+
+		if ($result['saveFailures'] > 0) {
+			\Somethingwithproof\WordPress\Log::warning(sprintf(
+				'Poller %d failed to persist %d snapshot(s) to plugin_wordpress_snapshots; check MariaDB connectivity and error logs.',
+				$pollerId,
+				$result['saveFailures']
+			));
+		}
 
 		if ($result['skipped'] > 0) {
 			\Somethingwithproof\WordPress\Log::warning(sprintf(

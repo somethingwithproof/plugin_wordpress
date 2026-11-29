@@ -88,6 +88,28 @@ final class FleetPoller {
 		$allSites     = $this->repository->listSites($pollerId, true);
 		$sites        = AdaptivePollerSizer::shardSites($allSites, $shardIndex, $shardCount);
 		$totalSites   = count($sites);
+
+		// Prioritize least-recently-polled (and never-polled) sites first so wall-clock budgets
+		// make forward progress across runs instead of starving sites later in slug order.
+		if ($totalSites > 1) {
+			$lastPolledBySlug = [];
+
+			foreach ($this->repository->loadSnapshots($pollerId) as $existingSnapshot) {
+				$lastPolledBySlug[$existingSnapshot->slug] = $existingSnapshot->polledAt;
+			}
+
+			usort(
+				$sites,
+				static function (array $a, array $b) use ($lastPolledBySlug): int {
+					$slugA = is_string($a['slug'] ?? null) ? $a['slug'] : '';
+					$slugB = is_string($b['slug'] ?? null) ? $b['slug'] : '';
+					$cmp   = ($lastPolledBySlug[$slugA] ?? 0) <=> ($lastPolledBySlug[$slugB] ?? 0);
+
+					return $cmp !== 0 ? $cmp : strcmp($slugA, $slugB);
+				}
+			);
+		}
+
 		$snapshots    = [];
 		$healthy      = 0;
 		$degraded     = 0;

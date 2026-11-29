@@ -247,11 +247,33 @@ final class CascProvider {
 			];
 		}
 
-		$ok = true;
+		$plannedSiteSlugs = [];
+		$hasSettingsDiff  = false;
 
-		if ($settingUpdates !== []) {
+		foreach ($actions as $action) {
+			$key = is_string($action['key'] ?? null) ? $action['key'] : '';
+			$op  = is_string($action['operation'] ?? null) ? $action['operation'] : '';
+
+			if (str_starts_with($key, self::SLUG . '.sites.') && ($op === 'create' || $op === 'update')) {
+				$plannedSiteSlugs[substr($key, strlen(self::SLUG . '.sites.'))] = true;
+			} elseif ($op === 'update' && str_starts_with($key, self::SLUG . '.')) {
+				$hasSettingsDiff = true;
+			}
+		}
+
+		$ok              = true;
+		$settingsApplied = false;
+		$errorsOut       = [];
+
+		if ($hasSettingsDiff && $settingUpdates !== []) {
 			$merged = array_merge($currentSettings->toConfigArray(), $settingUpdates);
 			$ok     = $settingsWriter(Settings::fromRow($merged));
+
+			if ($ok) {
+				$settingsApplied = true;
+			} else {
+				$errorsOut[] = 'Failed to persist updated plugin settings.';
+			}
 		}
 
 		$sitesApplied = 0;
@@ -262,7 +284,12 @@ final class CascProvider {
 					/** @var array<string, mixed> $typedSite */
 					$typedSite = $site;
 					$slug      = is_string($typedSite['slug'] ?? null) ? $typedSite['slug'] : '';
-					$existing  = $slug !== '' ? $repository->findSite($slug) : null;
+
+					if ($slug === '' || !isset($plannedSiteSlugs[$slug])) {
+						continue;
+					}
+
+					$existing = $repository->findSite($slug);
 
 					if ($existing !== null) {
 						$typedSite = array_merge($existing, $typedSite);
@@ -271,17 +298,31 @@ final class CascProvider {
 					if ($repository->upsertSite($typedSite)) {
 						$sitesApplied++;
 					} else {
-						$ok = false;
+						$ok          = false;
+						$errorsOut[] = sprintf(
+							'Failed to write site "%s" after partial apply (settings_applied=%s, sites_applied=%d); recompute plan before retrying.',
+							$slug,
+							$settingsApplied ? 'yes' : 'no',
+							$sitesApplied
+						);
+						break;
 					}
 				}
 			}
 		}
 
-		return [
-			'ok'           => $ok,
-			'planHash'     => $expectedHash,
-			'actions'      => count($actions),
-			'sitesApplied' => $sitesApplied,
+		$response = [
+			'ok'              => $ok,
+			'planHash'        => $expectedHash,
+			'actions'         => count($actions),
+			'settingsApplied' => $settingsApplied,
+			'sitesApplied'    => $sitesApplied,
 		];
+
+		if ($errorsOut !== []) {
+			$response['errors'] = $errorsOut;
+		}
+
+		return $response;
 	}
 }

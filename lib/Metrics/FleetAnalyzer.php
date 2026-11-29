@@ -68,6 +68,9 @@ final class FleetAnalyzer {
 	 *     sites_unreachable: int,
 	 *     updates_pending: int,
 	 *     cron_overdue_total: int,
+	 *     cron_stall_sites: int,
+	 *     cron_stall_warn_sites: int,
+	 *     cron_stall_crit_sites: int,
 	 *     autoload_bloat_sites: int,
 	 *     autoload_warn_sites: int,
 	 *     autoload_crit_sites: int,
@@ -93,6 +96,9 @@ final class FleetAnalyzer {
 		$updatesPending     = 0;
 		$sitesWithUpdates   = 0;
 		$cronOverdueTotal   = 0;
+		$cronStallSites     = 0;
+		$cronStallWarnSites = 0;
+		$cronStallCritSites = 0;
 		$autoloadWarnSites  = 0;
 		$autoloadCritSites  = 0;
 		$tlsMinExpiryDays   = null;
@@ -135,6 +141,13 @@ final class FleetAnalyzer {
 			if ($site->cronOverdueCount > 0 || $site->cronOldestLagSeconds >= $cfg->cronLagWarnSec) {
 				$cronOverdueTotal += $site->cronOverdueCount;
 				$cronSeverity      = $site->cronSeverity($cfg);
+				$cronStallSites++;
+
+				if ($cronSeverity === 'critical') {
+					$cronStallCritSites++;
+				} elseif ($cronSeverity === 'warning') {
+					$cronStallWarnSites++;
+				}
 
 				if (count($cronStalls) < self::MAX_SUMMARY_ITEMS) {
 					$cronStalls[] = [
@@ -237,9 +250,12 @@ final class FleetAnalyzer {
 				'sites_degraded'       => $degraded,
 				'sites_critical'       => $critical,
 				'sites_unreachable'    => $unreachable,
-				'updates_pending'      => $updatesPending,
-				'cron_overdue_total'   => $cronOverdueTotal,
-				'autoload_bloat_sites' => $autoloadWarnSites + $autoloadCritSites,
+				'updates_pending'       => $updatesPending,
+				'cron_overdue_total'    => $cronOverdueTotal,
+				'cron_stall_sites'      => $cronStallSites,
+				'cron_stall_warn_sites' => $cronStallWarnSites,
+				'cron_stall_crit_sites' => $cronStallCritSites,
+				'autoload_bloat_sites'  => $autoloadWarnSites + $autoloadCritSites,
 				'autoload_warn_sites'  => $autoloadWarnSites,
 				'autoload_crit_sites'  => $autoloadCritSites,
 				'ttfb_p95_ms'          => $latency['p95Ms'],

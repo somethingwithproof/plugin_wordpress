@@ -481,9 +481,11 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 		$repo->upsertSite(['slug' => 'rep-a', 'name' => 'A', 'base_url' => 'https://a.example.com', 'username' => 'u', 'poller_id' => 2]);
 		$repo->upsertSite(['slug' => 'rep-b', 'name' => 'B', 'base_url' => 'https://b.example.com', 'username' => 'u', 'poller_id' => 2]);
 		$remoteInner = new MemoryDbAdapter();
-		(new SiteRepository($remoteInner))->upsertSite(['slug' => 'pre-existing', 'name' => 'Pre', 'base_url' => 'https://pre.example.com', 'username' => 'u', 'poller_id' => 2]);
-		$flakyRemote = new class($remoteInner) implements \Somethingwithproof\WordPress\Db\TransactionalDbAdapter {
-			private int $writes = 0;
+		$remoteRepo  = new SiteRepository($remoteInner);
+		$remoteRepo->upsertSite(['slug' => 'pre-existing', 'name' => 'Pre', 'base_url' => 'https://pre.example.com', 'username' => 'u', 'poller_id' => 2]);
+		$beforeRemoteInventory = $remoteRepo->listSites(2, false);
+		$flakyRemote           = new class($remoteInner) implements \Somethingwithproof\WordPress\Db\TransactionalDbAdapter {
+			public int $writes = 0;
 			public function __construct(private MemoryDbAdapter $inner) {}
 			public function beginTransaction(): bool { return $this->inner->beginTransaction(); }
 			public function commit(): bool { return $this->inner->commit(); }
@@ -505,11 +507,12 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 		try {
 			$repo->replicateSitesToRemote($flakyRemote, 2);
 			$this->fail('Expected replication failure to throw');
-		} catch (\RuntimeException) {
-			$this->addToAssertionCount(1);
+		} catch (\RuntimeException $err) {
+			$this->assertSame(3, $flakyRemote->writes);
+			$this->assertStringContainsString('rep-b', $err->getMessage());
 		}
 
-		$this->assertNotNull((new SiteRepository($remoteInner))->findSite('pre-existing'));
+		$this->assertSame($beforeRemoteInventory, $remoteRepo->listSites(2, false));
 
 		// SecretVault::listSecretSlugs() returns stored slug map without decrypting.
 		$keyFile = tempnam(sys_get_temp_dir(), 'wpslugs_');
@@ -556,5 +559,85 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 		$this->assertNotNull($reloaded);
 		$this->assertFalse($reloaded['enabled']);
 		$this->assertSame(12, $reloaded['timeout_connect']);
+
+		// Re-applying an unchanged site plan writes 0 sites (does not churn updated_at).
+		$noopPlan    = CascProvider::computePlan($partialDesired, $settings, $repo);
+		$this->assertSame([], $noopPlan);
+		$noopHash    = YamlXmlCodec::planHash($partialDesired, $noopPlan);
+		$noopApplied = CascProvider::applyPlan($partialDesired, $noopHash, $settings, static fn (Settings $next): bool => true, $repo);
+		$this->assertTrue($noopApplied['ok']);
+		$this->assertSame(0, $noopApplied['sitesApplied']);
+
+		// themes_inactive persists through SiteRepository::saveSnapshot() and SiteMetrics::fromDbRow().
+		$repo->saveSnapshot(SiteMetrics::fromObservation([
+			'slug'           => 'custom-wp',
+			'siteName'       => 'Custom Renamed',
+			'url'            => 'https://custom.example.com',
+			'pollerId'       => 1,
+			'wpVersion'      => '6.7.2',
+			'ttfbMs'         => 100.0,
+			'themesActive'   => 1,
+			'themesInactive' => 3,
+			'tlsExpiryDays'  => 60,
+		], $settings));
+		$snapWithThemes = $repo->findSnapshot('custom-wp');
+		$this->assertNotNull($snapWithThemes);
+		$this->assertSame(3, $snapWithThemes->themesInactive);
+
+		// FleetAnalyzer tracks untruncated cron-stall counts and critical severity beyond the 50-item detail cap.
+		$manySnapshots = [];
+
+		for ($i = 0; $i < 55; $i++) {
+			$manySnapshots[] = SiteMetrics::fromObservation([
+				'slug'                 => sprintf('cron-%03d', $i),
+				'siteName'             => 'Cron ' . $i,
+				'url'                  => 'https://cron.example.com',
+				'pollerId'             => 1,
+				'wpVersion'            => '6.7.2',
+				'ttfbMs'               => 100.0,
+				'cronOverdueCount'     => 0,
+				'cronOldestLagSeconds' => $i === 54 ? ($settings->cronLagWarnSec * 5) : ($settings->cronLagWarnSec + 10),
+				'tlsExpiryDays'        => 60,
+			], $settings);
+		}
+
+		$manyAnalysis = (new FleetAnalyzer($settings))->analyze($manySnapshots);
+		$this->assertCount(50, $manyAnalysis['cronStalls']);
+		$this->assertSame(55, $manyAnalysis['counts']['cron_stall_sites']);
+		$this->assertSame(1, $manyAnalysis['counts']['cron_stall_crit_sites']);
+		$opHtml = \Somethingwithproof\WordPress\Ui\PagesRenderer::renderOperatorConsole('', [], $manyAnalysis, null, [], []);
+		$this->assertStringContainsString('Cron stall sites: 55', $opHtml);
+
+		// YamlXmlCodec rejects inconsistent settings indentation, wrong XML root, and out-of-range XML integers.
+		foreach ([
+			"settings:\n  wordpress_poll_interval: 600\n    wordpress_read_timeout: 20\n",
+			'<inventory/>',
+			'<wordpressFleetConfig><settings><setting name="wordpress_poll_interval" type="integer">999999999999999999999999</setting></settings></wordpressFleetConfig>',
+		] as $badDoc) {
+			try {
+				YamlXmlCodec::decode($badDoc);
+				$this->fail('Expected YamlXmlCodec::decode to reject malformed document.');
+			} catch (\InvalidArgumentException) {
+				$this->addToAssertionCount(1);
+			}
+		}
+
+		// CliRunner fails plan before hashing when merged settings violate cross-field rules, rejects invalid --poller, and rejects bare --file.
+		$cli = new CliRunner(
+			static fn (): Settings => new Settings(tlsWarnDays: 30, tlsCritDays: 7),
+			static fn (Settings $next): bool => true,
+			$repo,
+			new FleetPoller($repo, new SecretVault($db, ''), new WordPressClient(new class implements HttpTransport {
+				public function get(string $url, array $headers, int $connectTimeout, int $readTimeout, int $maxBytes, bool $verifyTls, ?string $pinnedIp = null): HttpResponse {
+					return new HttpResponse(200, [], '{}', 10.0, null, '');
+				}
+			}, new OutboundGuard(), $settings->userAgent), new AdaptivePollerSizer(), $settings)
+		);
+		$badPlanCli = $cli->run(['plan', '--format=json'], "settings:\n  wordpress_tls_crit_days: 60\n");
+		$this->assertSame(1, $badPlanCli['exitCode']);
+		$this->assertStringNotContainsString('planHash', $badPlanCli['stdout']);
+		$this->assertSame(2, $cli->run(['health', '--poller=0'])['exitCode']);
+		$this->assertSame(2, $cli->run(['health', '--poller=bogus'])['exitCode']);
+		$this->assertSame(1, $cli->run(['plan', '--file', '--format=json'])['exitCode']);
 	}
 }
