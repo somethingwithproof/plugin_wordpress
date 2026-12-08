@@ -174,7 +174,7 @@ final class McpAbilities {
 							'sites_degraded'       => ['type' => 'integer', 'minimum' => 0],
 							'sites_critical'       => ['type' => 'integer', 'minimum' => 0],
 							'sites_unreachable'    => ['type' => 'integer', 'minimum' => 0],
-							'updates_pending'      => ['type' => 'integer', 'minimum' => 0],
+							'updates_pending'      => ['type' => ['integer', 'null'], 'minimum' => 0],
 							'cron_overdue_total'   => ['type' => 'integer', 'minimum' => 0],
 							'autoload_bloat_sites' => ['type' => 'integer', 'minimum' => 0],
 							'autoload_warn_sites'  => ['type' => 'integer', 'minimum' => 0],
@@ -326,7 +326,7 @@ final class McpAbilities {
 					'summary' => [
 						'type'       => 'object',
 						'properties' => [
-							'totalPending'     => ['type' => 'integer', 'minimum' => 0],
+							'totalPending'     => ['type' => ['integer', 'null'], 'minimum' => 0],
 							'sitesWithUpdates' => ['type' => 'integer', 'minimum' => 0],
 							'latestWpVersion'  => ['type' => 'string', 'maxLength' => 32],
 							'wpVersionCounts'  => [
@@ -355,8 +355,8 @@ final class McpAbilities {
 							'properties' => [
 								'slug'                  => ['type' => 'string', 'maxLength' => 64],
 								'wpVersion'             => ['type' => 'string', 'maxLength' => 32],
-								'pluginsUpdatesPending' => ['type' => 'integer', 'minimum' => 0],
-								'themesUpdatesPending'  => ['type' => 'integer', 'minimum' => 0],
+								'pluginsUpdatesPending' => ['type' => ['integer', 'null'], 'minimum' => 0],
+								'themesUpdatesPending'  => ['type' => ['integer', 'null'], 'minimum' => 0],
 								'pluginDrift'           => [
 									'type'     => 'array',
 									'maxItems' => 100,

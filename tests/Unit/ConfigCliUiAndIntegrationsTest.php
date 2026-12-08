@@ -157,6 +157,7 @@ final class ConfigCliUiAndIntegrationsTest extends TestCase {
 			'wpVersion'             => '6.6.0',
 			'ttfbMs'                => 210.0,
 			'pluginsUpdatesPending' => 2,
+			'themesUpdatesPending' => 0,
 			'tlsExpiryDays'         => 50,
 			'details'               => ['pluginDrift' => [['slug' => 'foo/foo.php', 'version' => '1.0', 'newVersion' => '1.1']]],
 		], $settings);

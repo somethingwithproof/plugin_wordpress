@@ -47,6 +47,8 @@ final class FleetAnalyticsAndPollerTest extends TestCase {
 				'siteName'      => 'Site ' . $i,
 				'url'           => sprintf('https://wp-%02d.example.com', $i),
 				'wpVersion'     => '6.7.2',
+				'pluginsUpdatesPending' => 0,
+				'themesUpdatesPending' => 0,
 				'ttfbMs'        => 140.0 + ($i * 2.0),
 				'ttfbP95Ms'     => 160.0 + ($i * 2.0),
 				'autoloadBytes' => 250000,
@@ -85,6 +87,8 @@ final class FleetAnalyticsAndPollerTest extends TestCase {
 			'autoloadRows'          => 1800,
 			'cronOverdueCount'      => 30,
 			'cronOldestLagSeconds'  => 5000,
+			'pluginsUpdatesPending' => 0,
+			'themesUpdatesPending' => 0,
 			'tlsExpiryDays'         => 4,
 		], $settings);
 
@@ -165,7 +169,7 @@ final class FleetAnalyticsAndPollerTest extends TestCase {
 
 		try {
 			$vault    = new SecretVault($db, $keyFile);
-			$settings = new Settings(vaultKeyFile: $keyFile);
+			$settings = new Settings(codelTargetMs: 10, vaultKeyFile: $keyFile);
 
 			$repo->upsertSite([
 				'slug'      => 'shop-us',
@@ -188,6 +192,7 @@ final class FleetAnalyticsAndPollerTest extends TestCase {
 			$transport = new class implements HttpTransport {
 				public function get(string $url, array $headers, int $connectTimeout, int $readTimeout, int $maxBytes, bool $verifyTls, ?string $pinnedIp = null): HttpResponse {
 					if (str_ends_with($url, '/wp-json/')) {
+						usleep(20_000);
 						return new HttpResponse(200, '{"name":"Shop US","wp_version":"6.7.2","namespaces":["wp/v2"]}', [], 120.0, 140.0, 75);
 					}
 
@@ -210,6 +215,15 @@ final class FleetAnalyticsAndPollerTest extends TestCase {
 			$pollerState = $repo->loadPollerState(1);
 			$this->assertSame(1, $pollerState['lastRunSites']);
 			$this->assertGreaterThanOrEqual(2, $pollerState['recommendedConcurrency']);
+
+			$repo->upsertSite([
+				'slug' => 'shop-west', 'name' => 'Shop West', 'base_url' => 'https://west.example.com',
+				'poller_id' => 1, 'enabled' => true, 'username' => 'monitor',
+			]);
+			$secondRun = $poller->pollFleet(1);
+			$this->assertSame(2, $secondRun['polled']);
+			$this->assertGreaterThanOrEqual(10.0, $secondRun['sizing']['standingDelayMs']);
+			$this->assertSame('backoff', $secondRun['sizing']['codelState']);
 
 			$probe = $poller->probeSite('shop-us', false);
 			$this->assertNotNull($probe);

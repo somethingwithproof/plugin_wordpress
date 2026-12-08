@@ -29,7 +29,7 @@ final class Schema {
 	/**
 	 * Current database schema version.
 	 */
-	public const VERSION = 2;
+	public const VERSION = 3;
 
 	/**
 	 * Cacti plugin hooks registered by plugin_wordpress.
@@ -146,6 +146,20 @@ final class Schema {
 
 				return false;
 			}
+		}
+
+		if ($from < 3 && !db_execute_prepared(
+			'ALTER TABLE plugin_wordpress_snapshots
+				MODIFY plugins_active int(10) unsigned NULL,
+				MODIFY plugins_inactive int(10) unsigned NULL,
+				MODIFY plugins_updates int(10) unsigned NULL,
+				MODIFY themes_active int(10) unsigned NULL,
+				MODIFY themes_inactive int(10) unsigned NULL,
+				MODIFY themes_updates int(10) unsigned NULL',
+			[], true, $this->connection
+		)) {
+			Log::error('Unable to enable unknown WordPress inventory counts.');
+			return false;
 		}
 
 		$recorded = db_execute_prepared(
@@ -376,12 +390,12 @@ final class Schema {
 					['name' => 'health_good', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
 					['name' => 'health_recommended', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
 					['name' => 'health_critical', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
-					['name' => 'plugins_active', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
-					['name' => 'plugins_inactive', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
-					['name' => 'plugins_updates', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
-					['name' => 'themes_active', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
-					['name' => 'themes_inactive', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
-					['name' => 'themes_updates', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
+					['name' => 'plugins_active', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => true],
+					['name' => 'plugins_inactive', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => true],
+					['name' => 'plugins_updates', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => true],
+					['name' => 'themes_active', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => true],
+					['name' => 'themes_inactive', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => true],
+					['name' => 'themes_updates', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => true],
 					['name' => 'cron_overdue', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
 					['name' => 'cron_oldest_lag_sec', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
 					['name' => 'autoload_bytes', 'type' => 'bigint(20)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],

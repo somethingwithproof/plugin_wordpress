@@ -129,3 +129,5 @@ php scripts/benchmark.php
 ## License
 
 GNU General Public License v2.0 or later (`GPL-2.0-or-later`). See [LICENSE](LICENSE) and [REUSE.toml](REUSE.toml).
+
+WordPress core provides activation status and installed versions. Pending-update totals require the site to report update metadata for each item. Cacti records an unknown total when that metadata is incomplete. [WordPress plugin fields](https://developer.wordpress.org/rest-api/reference/plugins/) · [Theme fields](https://developer.wordpress.org/rest-api/reference/themes/)

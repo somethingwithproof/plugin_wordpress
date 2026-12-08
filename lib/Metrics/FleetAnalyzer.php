@@ -66,7 +66,7 @@ final class FleetAnalyzer {
 	 *     sites_degraded: int,
 	 *     sites_critical: int,
 	 *     sites_unreachable: int,
-	 *     updates_pending: int,
+	 *     updates_pending: int|null,
 	 *     cron_overdue_total: int,
 	 *     cron_stall_sites: int,
 	 *     cron_stall_warn_sites: int,
@@ -82,7 +82,7 @@ final class FleetAnalyzer {
 	 *   cronStalls: list<array{slug: string, overdue: int, oldestLagSec: int, severity: string}>,
 	 *   autoloadBloat: list<array{slug: string, bytes: int, rows: int, severity: string}>,
 	 *   tlsExpiring: list<array{slug: string, daysRemaining: int, severity: string}>,
-	 *   updateDrift: array{totalPending: int, sitesWithUpdates: int, latestWpVersion: string, wpVersionCounts: array<string, int>, sitesBehindCore: int}
+	 *   updateDrift: array{totalPending: int|null, sitesWithUpdates: int, latestWpVersion: string, wpVersionCounts: array<string, int>, sitesBehindCore: int}
 	 * }
 	 */
 	public function analyze(array $sites): array {
@@ -94,6 +94,7 @@ final class FleetAnalyzer {
 		$unreachable = 0;
 
 		$updatesPending     = 0;
+		$inventoryComplete  = true;
 		$sitesWithUpdates   = 0;
 		$cronOverdueTotal   = 0;
 		$cronStallSites     = 0;
@@ -129,7 +130,9 @@ final class FleetAnalyzer {
 
 			$siteUpdates = $site->totalUpdatesPending();
 
-			if ($siteUpdates > 0) {
+			if ($siteUpdates === null) {
+				$inventoryComplete = false;
+			} elseif ($siteUpdates > 0) {
 				$updatesPending += $siteUpdates;
 				$sitesWithUpdates++;
 			}
@@ -250,7 +253,7 @@ final class FleetAnalyzer {
 				'sites_degraded'       => $degraded,
 				'sites_critical'       => $critical,
 				'sites_unreachable'    => $unreachable,
-				'updates_pending'       => $updatesPending,
+				'updates_pending'       => $inventoryComplete ? $updatesPending : null,
 				'cron_overdue_total'    => $cronOverdueTotal,
 				'cron_stall_sites'      => $cronStallSites,
 				'cron_stall_warn_sites' => $cronStallWarnSites,
@@ -271,7 +274,7 @@ final class FleetAnalyzer {
 			'autoloadBloat' => $autoloadBloat,
 			'tlsExpiring'   => $tlsExpiring,
 			'updateDrift'   => [
-				'totalPending'     => $updatesPending,
+				'totalPending'     => $inventoryComplete ? $updatesPending : null,
 				'sitesWithUpdates' => $sitesWithUpdates,
 				'latestWpVersion'  => $latestWp,
 				'wpVersionCounts'  => $wpVersionCounts,

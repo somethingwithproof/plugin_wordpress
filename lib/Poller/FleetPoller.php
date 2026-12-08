@@ -117,12 +117,14 @@ final class FleetPoller {
 		$saveFailures = 0;
 		$latencySum   = 0.0;
 		$maxSojourn   = 0.0;
+		$queuedAt     = hrtime(true);
 
 		foreach ($sites as $site) {
 			if ($maxDurationSec > 0 && (microtime(true) - $start) >= (float) $maxDurationSec) {
 				break;
 			}
 
+			$maxSojourn = max($maxSojourn, (hrtime(true) - $queuedAt) / 1e6);
 			$siteStart = microtime(true);
 			$metrics   = $this->probeSiteRecord($site);
 			$elapsedMs = (microtime(true) - $siteStart) * 1000.0;
@@ -150,7 +152,7 @@ final class FleetPoller {
 		$meanLatency = $count > 0 ? ($latencySum / $count) : 100.0;
 		$prevState   = $this->repository->loadPollerState($pollerId);
 		$sizing      = $this->sizer->size(
-			$count,
+			$totalSites,
 			$this->settings->pollInterval,
 			$meanLatency,
 			$maxSojourn,
