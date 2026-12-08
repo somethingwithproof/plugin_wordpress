@@ -29,7 +29,7 @@ final class Schema {
 	/**
 	 * Current database schema version.
 	 */
-	public const VERSION = 2;
+	public const VERSION = 4;
 
 	/**
 	 * Cacti plugin hooks registered by plugin_wordpress.
@@ -146,6 +146,32 @@ final class Schema {
 
 				return false;
 			}
+		}
+
+		if ($from < 3 && !db_execute_prepared(
+			'ALTER TABLE plugin_wordpress_snapshots
+				MODIFY plugins_active int(10) unsigned NULL,
+				MODIFY plugins_inactive int(10) unsigned NULL,
+				MODIFY plugins_updates int(10) unsigned NULL,
+				MODIFY themes_active int(10) unsigned NULL,
+				MODIFY themes_inactive int(10) unsigned NULL,
+				MODIFY themes_updates int(10) unsigned NULL',
+			[], true, $this->connection
+		)) {
+			Log::error('Unable to enable unknown WordPress inventory counts.');
+			return false;
+		}
+
+		if (!$this->columnExists('plugin_wordpress_poller_state', 'shard_index') && !db_execute_prepared(
+			'ALTER TABLE plugin_wordpress_poller_state
+				ADD COLUMN shard_index int(10) unsigned NOT NULL DEFAULT 1,
+				ADD COLUMN shard_count int(10) unsigned NOT NULL DEFAULT 1,
+				DROP PRIMARY KEY,
+				ADD UNIQUE KEY idx_wp_poller_shard (poller_id, shard_index, shard_count)',
+			[], true, $this->connection
+		)) {
+			Log::error('Unable to migrate WordPress poller state to per-shard keys.');
+			return false;
 		}
 
 		$recorded = db_execute_prepared(
@@ -376,12 +402,12 @@ final class Schema {
 					['name' => 'health_good', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
 					['name' => 'health_recommended', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
 					['name' => 'health_critical', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
-					['name' => 'plugins_active', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
-					['name' => 'plugins_inactive', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
-					['name' => 'plugins_updates', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
-					['name' => 'themes_active', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
-					['name' => 'themes_inactive', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
-					['name' => 'themes_updates', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
+					['name' => 'plugins_active', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => true],
+					['name' => 'plugins_inactive', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => true],
+					['name' => 'plugins_updates', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => true],
+					['name' => 'themes_active', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => true],
+					['name' => 'themes_inactive', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => true],
+					['name' => 'themes_updates', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => true],
 					['name' => 'cron_overdue', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
 					['name' => 'cron_oldest_lag_sec', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
 					['name' => 'autoload_bytes', 'type' => 'bigint(20)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
@@ -411,6 +437,8 @@ final class Schema {
 			'plugin_wordpress_poller_state' => [
 				'columns' => [
 					['name' => 'poller_id', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '1'],
+					['name' => 'shard_index', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '1'],
+					['name' => 'shard_count', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '1'],
 					['name' => 'recommended_concurrency', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '2'],
 					['name' => 'ewma_latency_ms', 'type' => 'double', 'NULL' => false, 'default' => '0'],
 					['name' => 'standing_delay_ms', 'type' => 'double', 'NULL' => false, 'default' => '0'],
@@ -419,9 +447,9 @@ final class Schema {
 					['name' => 'last_run_duration_ms', 'type' => 'double', 'NULL' => false, 'default' => '0'],
 					['name' => 'updated_at', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
 				],
-				'primary' => 'poller_id',
+				'unique_keys' => [['name' => 'idx_wp_poller_shard', 'columns' => ['poller_id', 'shard_index', 'shard_count']]],
 				'type'    => 'InnoDB',
-				'comment' => 'Adaptive queuing and CoDel concurrency state per poller',
+				'comment' => 'Adaptive queuing and CoDel concurrency state per poller shard',
 			],
 		];
 	}

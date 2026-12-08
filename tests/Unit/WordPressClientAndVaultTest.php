@@ -109,7 +109,7 @@ final class WordPressClientAndVaultTest extends TestCase {
 						200,
 						(string) json_encode([
 							['plugin' => 'akismet/akismet.php', 'status' => 'active', 'version' => '5.3.0', 'update' => ['version' => '5.3.5']],
-							['plugin' => 'hello.php', 'status' => 'inactive', 'version' => '1.7.2'],
+							['plugin' => 'hello.php', 'status' => 'inactive', 'version' => '1.7.2', 'update_available' => false],
 						]),
 						[],
 						120.0,
@@ -122,7 +122,7 @@ final class WordPressClientAndVaultTest extends TestCase {
 						200,
 						(string) json_encode([
 							['stylesheet' => 'twentytwentyfive', 'status' => 'active', 'version' => '1.0', 'new_version' => '1.1'],
-							['stylesheet' => 'twentytwentyfour', 'status' => 'inactive', 'version' => '1.2'],
+							['stylesheet' => 'twentytwentyfour', 'status' => 'inactive', 'version' => '1.2', 'update_available' => false],
 						]),
 						[],
 						105.0,
@@ -208,6 +208,41 @@ final class WordPressClientAndVaultTest extends TestCase {
 		$blocked = $client->pollSite(['slug' => 'ssrf-site', 'name' => 'SSRF', 'base_url' => 'https://local.example.com']);
 		$this->assertSame(SiteMetrics::STATUS_UNREACHABLE, $blocked->status);
 		$this->assertStringContainsString('blocked', strtolower($blocked->lastError));
+	}
+
+	public function testCoreInventoryReportsActivationWithoutClaimingUpdateAvailability(): void {
+		$plugins = WordPressClient::parsePluginsPayload('[{"plugin":"example/example","status":"active","version":"1.0"}]');
+		$themes = WordPressClient::parseThemesPayload('[{"stylesheet":"example","status":"inactive","version":"1.0"}]');
+		$this->assertSame(1, $plugins['active']);
+		$this->assertSame(1, $themes['inactive']);
+		$this->assertNull($plugins['updatesPending']);
+		$this->assertNull($themes['updatesPending']);
+		$this->assertSame(0, WordPressClient::parsePluginsPayload('[]')['updatesPending']);
+		$this->assertNull(WordPressClient::parseThemesPayload('[null]')['active']);
+		$this->assertNull(WordPressClient::parsePluginsPayload('{}')['updatesPending']);
+	}
+
+	public function testUnavailableInventoryRemainsUnknownOnAReachableSite(): void {
+		$transport = new class implements HttpTransport {
+			public function get(string $url, array $headers, int $connectTimeout, int $readTimeout, int $maxBytes, bool $verifyTls, ?string $pinnedIp = null): HttpResponse {
+				if (str_ends_with($url, '/wp-json/')) {
+					return new HttpResponse(200, '{"name":"Demo","namespaces":["wp/v2"],"routes":{"/wp/v2":{"namespace":"wp/v2"}}}');
+				}
+				if (str_ends_with($url, '/wp/v2/themes')) {
+					return new HttpResponse(200, '[]');
+				}
+				return new HttpResponse(403, '{}');
+			}
+		};
+		$client = new WordPressClient($transport, new OutboundGuard(dnsResolver: static fn (string $host): array => ['93.184.216.34']));
+		$snapshot = $client->pollSite(['slug' => 'demo', 'base_url' => 'https://demo.example.com', 'username' => 'monitor'], 'invalid-fixture');
+		$this->assertNotSame(SiteMetrics::STATUS_UNREACHABLE, $snapshot->status);
+		$this->assertNull($snapshot->pluginsActive);
+		$this->assertSame(0, $snapshot->themesActive);
+		$this->assertNull($snapshot->totalUpdatesPending());
+		$repository = new \Somethingwithproof\WordPress\Repository\SiteRepository(new MemoryDbAdapter());
+		$this->assertTrue($repository->saveSnapshot($snapshot));
+		$this->assertNull($repository->findSnapshot('demo')?->pluginsActive);
 	}
 
 	public function testSecretVaultSupportsRawAndBase64KeyfilesAndLifecycle(): void {

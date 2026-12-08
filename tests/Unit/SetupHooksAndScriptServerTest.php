@@ -117,6 +117,7 @@ final class SetupHooksAndScriptServerTest extends TestCase {
 			'ttfbMs'                => 225.5,
 			'ttfbP95Ms'             => 225.5,
 			'pluginsUpdatesPending' => 2,
+			'themesUpdatesPending' => 0,
 			'cronOverdueCount'      => 1,
 			'autoloadBytes'         => 900000,
 			'tlsExpiryDays'         => 41,

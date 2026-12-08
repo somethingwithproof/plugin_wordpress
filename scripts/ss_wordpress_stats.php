@@ -47,12 +47,12 @@ function ss_wordpress_stats_format(array $counts): string {
 		: 'U';
 
 	return sprintf(
-		'sites_total:%d sites_healthy:%d sites_degraded:%d sites_critical:%d updates_pending:%d cron_overdue_total:%d autoload_bloat_sites:%d ttfb_p95_ms:%s tls_min_expiry_days:%s',
+		'sites_total:%d sites_healthy:%d sites_degraded:%d sites_critical:%d updates_pending:%s cron_overdue_total:%d autoload_bloat_sites:%d ttfb_p95_ms:%s tls_min_expiry_days:%s',
 		isset($counts['sites_total']) && is_numeric($counts['sites_total']) ? (int) $counts['sites_total'] : 0,
 		isset($counts['sites_healthy']) && is_numeric($counts['sites_healthy']) ? (int) $counts['sites_healthy'] : 0,
 		isset($counts['sites_degraded']) && is_numeric($counts['sites_degraded']) ? (int) $counts['sites_degraded'] : 0,
 		isset($counts['sites_critical']) && is_numeric($counts['sites_critical']) ? (int) $counts['sites_critical'] : 0,
-		isset($counts['updates_pending']) && is_numeric($counts['updates_pending']) ? (int) $counts['updates_pending'] : 0,
+		isset($counts['updates_pending']) && is_numeric($counts['updates_pending']) ? (string) $counts['updates_pending'] : 'U',
 		isset($counts['cron_overdue_total']) && is_numeric($counts['cron_overdue_total']) ? (int) $counts['cron_overdue_total'] : 0,
 		isset($counts['autoload_bloat_sites']) && is_numeric($counts['autoload_bloat_sites']) ? (int) $counts['autoload_bloat_sites'] : 0,
 		$ttfbP95,

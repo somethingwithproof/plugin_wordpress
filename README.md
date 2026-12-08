@@ -17,7 +17,7 @@ Operating dozens or thousands of WordPress sites across business units creates b
   - Stores ciphertexts in local-only `plugin_wordpress_secrets`; never replicates secrets to remote pollers and never exports them in CasC, Doctor, MCP, API, CLI output, or logs.
 - **Fleet Analytics, Adaptive Sizing, and Thold Templates (`lib/Metrics/`)**
   - Computes fleet and per-site Apdex scores, Median Absolute Deviation (MAD) TTFB latency anomaly detection, `wp_options` autoload bloat severity (`> 800 KiB` warn, `> 2 MiB` critical), WP-Cron stall alerts, TLS expiry countdowns, core/plugin/theme update drift, and Cacti Thold baseline threshold definitions.
-  - Sizes collector concurrency dynamically using Little's Law ($L = \lambda \cdot W$) combined with CoDel standing-delay backoff, plus deterministic `--shard=K/N` partitioning across remote collectors.
+  - Sizes each collector shard using Little's Law and measured queue delay. During CoDel backoff the next pass probes up to the previous recommendation, starting with the least recently polled sites.
 - **Three-Tier RBAC Console UI, Poller, Script Server, and CLI**
   - `wordpress_view.php` (**WordPress View**): read-only fleet metrics, Apdex, MAD anomalies, and Thold templates.
   - `wordpress_operator.php` (**WordPress Operator**): drift, Site Health, WP-Cron, autoload inspection, and CSRF-protected read-only dry-run probes.
@@ -129,3 +129,5 @@ php scripts/benchmark.php
 ## License
 
 GNU General Public License v2.0 or later (`GPL-2.0-or-later`). See [LICENSE](LICENSE) and [REUSE.toml](REUSE.toml).
+
+WordPress core provides activation status and installed versions. Pending-update totals require the site to report update metadata for each item. Cacti records an unknown total when that metadata is incomplete. [WordPress plugin fields](https://developer.wordpress.org/rest-api/reference/plugins/) · [Theme fields](https://developer.wordpress.org/rest-api/reference/themes/)

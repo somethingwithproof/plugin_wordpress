@@ -110,6 +110,11 @@ final class FleetPoller {
 			);
 		}
 
+		$prevState = $this->repository->loadPollerState($pollerId, $shardIndex, $shardCount);
+		if ($prevState['codelDropCount'] > 0) {
+			$sites = array_slice($sites, 0, max(1, $prevState['recommendedConcurrency']));
+		}
+
 		$snapshots    = [];
 		$healthy      = 0;
 		$degraded     = 0;
@@ -117,12 +122,14 @@ final class FleetPoller {
 		$saveFailures = 0;
 		$latencySum   = 0.0;
 		$maxSojourn   = 0.0;
+		$queuedAt     = hrtime(true);
 
 		foreach ($sites as $site) {
 			if ($maxDurationSec > 0 && (microtime(true) - $start) >= (float) $maxDurationSec) {
 				break;
 			}
 
+			$maxSojourn = max($maxSojourn, (hrtime(true) - $queuedAt) / 1e6);
 			$siteStart = microtime(true);
 			$metrics   = $this->probeSiteRecord($site);
 			$elapsedMs = (microtime(true) - $siteStart) * 1000.0;
@@ -148,9 +155,8 @@ final class FleetPoller {
 		$skipped     = max(0, $totalSites - $count);
 		$durationMs  = round((microtime(true) - $start) * 1000.0, 2);
 		$meanLatency = $count > 0 ? ($latencySum / $count) : 100.0;
-		$prevState   = $this->repository->loadPollerState($pollerId);
 		$sizing      = $this->sizer->size(
-			$count,
+			$totalSites,
 			$this->settings->pollInterval,
 			$meanLatency,
 			$maxSojourn,
@@ -168,7 +174,9 @@ final class FleetPoller {
 				$sizing['standingDelayMs'],
 				$sizing['codelDropCount'],
 				$count,
-				$durationMs
+				$durationMs,
+				$shardIndex,
+				$shardCount
 			);
 		}
 

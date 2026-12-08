@@ -113,7 +113,7 @@ final class ApiResources {
 					'ttfbMs'           => ['type' => 'number'],
 					'ttfbP95Ms'        => ['type' => 'number'],
 					'apdexScore'       => ['type' => 'number'],
-					'updatesPending'   => ['type' => 'integer'],
+					'updatesPending'   => ['type' => ['integer', 'null']],
 					'cronOverdueCount' => ['type' => 'integer'],
 					'autoloadBytes'    => ['type' => 'integer'],
 					'tlsExpiryDays'    => ['type' => 'integer'],

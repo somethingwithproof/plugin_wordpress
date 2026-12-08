@@ -298,14 +298,14 @@ final class CliRunner {
 
 		$c    = $analysis['counts'];
 		$text = sprintf(
-			"sites_total=%d sites_healthy=%d sites_degraded=%d sites_critical=%d apdex=%.2f ttfb_p95_ms=%.2f updates_pending=%d cron_overdue_total=%d autoload_bloat_sites=%d tls_min_expiry_days=%s\n",
+			"sites_total=%d sites_healthy=%d sites_degraded=%d sites_critical=%d apdex=%.2f ttfb_p95_ms=%.2f updates_pending=%s cron_overdue_total=%d autoload_bloat_sites=%d tls_min_expiry_days=%s\n",
 			$c['sites_total'],
 			$c['sites_healthy'],
 			$c['sites_degraded'],
 			$c['sites_critical'],
 			$analysis['apdex']['score'],
 			$c['ttfb_p95_ms'],
-			$c['updates_pending'],
+			$c['updates_pending'] ?? 'U',
 			$c['cron_overdue_total'],
 			$c['autoload_bloat_sites'],
 			$c['tls_min_expiry_days'] !== null ? (string) $c['tls_min_expiry_days'] : 'n/a'
@@ -338,13 +338,13 @@ final class CliRunner {
 			return [
 				'exitCode' => 0,
 				'stdout'   => sprintf(
-					"site=%s status=%s wp=%s ttfb_ms=%.2f apdex=%.2f updates=%d cron_overdue=%d autoload_bytes=%d\n",
+					"site=%s status=%s wp=%s ttfb_ms=%.2f apdex=%.2f updates=%s cron_overdue=%d autoload_bytes=%d\n",
 					$metrics->slug,
 					$metrics->status,
 					$metrics->wpVersion,
 					$metrics->ttfbMs,
 					$metrics->apdexScore,
-					$metrics->totalUpdatesPending(),
+					$metrics->totalUpdatesPending() ?? 'U',
 					$metrics->cronOverdueCount,
 					$metrics->autoloadBytes
 				),

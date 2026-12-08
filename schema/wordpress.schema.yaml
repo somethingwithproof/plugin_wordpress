@@ -187,7 +187,7 @@ state:
       description: Latest polled telemetry snapshots, health scores, and error messages per site.
       replicate: false
     plugin_wordpress_poller_state:
-      description: Adaptive Little's Law and CoDel concurrency state per collector poller ID.
+      description: Adaptive Little's Law and CoDel concurrency state per collector poller ID and shard partition.
       replicate: false
   ephemeralMetrics:
     - sites_total

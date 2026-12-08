@@ -63,12 +63,12 @@ final class SiteMetrics {
 	 * @param int $siteHealthGood Count of Site Health "good" tests.
 	 * @param int $siteHealthRecommended Count of Site Health "recommended" tests.
 	 * @param int $siteHealthCritical Count of Site Health "critical" tests.
-	 * @param int $pluginsActive Active plugin count.
-	 * @param int $pluginsInactive Inactive plugin count.
-	 * @param int $pluginsUpdatesPending Pending plugin updates count.
-	 * @param int $themesActive Active theme count.
-	 * @param int $themesInactive Inactive theme count.
-	 * @param int $themesUpdatesPending Pending theme updates count.
+	 * @param ?int $pluginsActive Active plugin count.
+	 * @param ?int $pluginsInactive Inactive plugin count.
+	 * @param ?int $pluginsUpdatesPending Pending plugin updates count.
+	 * @param ?int $themesActive Active theme count.
+	 * @param ?int $themesInactive Inactive theme count.
+	 * @param ?int $themesUpdatesPending Pending theme updates count.
 	 * @param int $cronOverdueCount Overdue WP-Cron jobs count.
 	 * @param int $cronOldestLagSeconds Age in seconds of oldest overdue WP-Cron job.
 	 * @param int $autoloadBytes Total wp_options autoloaded bytes.
@@ -101,12 +101,12 @@ final class SiteMetrics {
 		public readonly int $siteHealthGood,
 		public readonly int $siteHealthRecommended,
 		public readonly int $siteHealthCritical,
-		public readonly int $pluginsActive,
-		public readonly int $pluginsInactive,
-		public readonly int $pluginsUpdatesPending,
-		public readonly int $themesActive,
-		public readonly int $themesInactive,
-		public readonly int $themesUpdatesPending,
+		public readonly ?int $pluginsActive,
+		public readonly ?int $pluginsInactive,
+		public readonly ?int $pluginsUpdatesPending,
+		public readonly ?int $themesActive,
+		public readonly ?int $themesInactive,
+		public readonly ?int $themesUpdatesPending,
 		public readonly int $cronOverdueCount,
 		public readonly int $cronOldestLagSeconds,
 		public readonly int $autoloadBytes,
@@ -152,14 +152,18 @@ final class SiteMetrics {
 		$healthCritical   = is_numeric($obs['siteHealthCritical'] ?? null) ? max(0, (int) $obs['siteHealthCritical']) : 0;
 		$healthRec        = is_numeric($obs['siteHealthRecommended'] ?? null) ? max(0, (int) $obs['siteHealthRecommended']) : 0;
 		$healthGood       = is_numeric($obs['siteHealthGood'] ?? null) ? max(0, (int) $obs['siteHealthGood']) : 0;
-		$pluginsUpdates   = is_numeric($obs['pluginsUpdatesPending'] ?? null) ? max(0, (int) $obs['pluginsUpdatesPending']) : 0;
-		$themesUpdates    = is_numeric($obs['themesUpdatesPending'] ?? null) ? max(0, (int) $obs['themesUpdatesPending']) : 0;
+		$pluginsUpdates   = is_numeric($obs['pluginsUpdatesPending'] ?? null) ? max(0, (int) $obs['pluginsUpdatesPending']) : null;
+		$themesUpdates    = is_numeric($obs['themesUpdatesPending'] ?? null) ? max(0, (int) $obs['themesUpdatesPending']) : null;
 		$cronOverdue      = is_numeric($obs['cronOverdueCount'] ?? null) ? max(0, (int) $obs['cronOverdueCount']) : 0;
 		$cronLag          = is_numeric($obs['cronOldestLagSeconds'] ?? null) ? max(0, (int) $obs['cronOldestLagSeconds']) : 0;
 		$autoloadBytes    = is_numeric($obs['autoloadBytes'] ?? null) ? max(0, (int) $obs['autoloadBytes']) : 0;
 		$tlsExpiryDays    = is_numeric($obs['tlsExpiryDays'] ?? null) ? (int) $obs['tlsExpiryDays'] : null;
 		$httpErrorRatePct = is_numeric($obs['httpErrorRatePct'] ?? null) ? max(0.0, (float) $obs['httpErrorRatePct']) : 0.0;
 		$lastError        = is_string($obs['lastError'] ?? null) ? $obs['lastError'] : '';
+
+		$details = is_array($obs['details'] ?? null) ? $obs['details'] : [];
+		/** @var array<string, mixed> $typedDetails */
+		$typedDetails = $details;
 
 		$status = self::classifyStatus(
 			$healthCritical,
@@ -170,14 +174,11 @@ final class SiteMetrics {
 			$tlsExpiryDays,
 			$httpErrorRatePct,
 			$apdexScore,
-			$pluginsUpdates + $themesUpdates,
+			self::hasKnownUpdates($pluginsUpdates, $themesUpdates, $typedDetails),
 			$lastError,
 			$cfg
 		);
 
-		$details = is_array($obs['details'] ?? null) ? $obs['details'] : [];
-		/** @var array<string, mixed> $typedDetails */
-		$typedDetails = $details;
 
 		return new self(
 			is_string($obs['slug'] ?? null) ? $obs['slug'] : 'unknown',
@@ -193,11 +194,11 @@ final class SiteMetrics {
 			$healthGood,
 			$healthRec,
 			$healthCritical,
-			is_numeric($obs['pluginsActive'] ?? null) ? max(0, (int) $obs['pluginsActive']) : 0,
-			is_numeric($obs['pluginsInactive'] ?? null) ? max(0, (int) $obs['pluginsInactive']) : 0,
+			is_numeric($obs['pluginsActive'] ?? null) ? max(0, (int) $obs['pluginsActive']) : null,
+			is_numeric($obs['pluginsInactive'] ?? null) ? max(0, (int) $obs['pluginsInactive']) : null,
 			$pluginsUpdates,
-			is_numeric($obs['themesActive'] ?? null) ? max(0, (int) $obs['themesActive']) : 0,
-			is_numeric($obs['themesInactive'] ?? null) ? max(0, (int) $obs['themesInactive']) : 0,
+			is_numeric($obs['themesActive'] ?? null) ? max(0, (int) $obs['themesActive']) : null,
+			is_numeric($obs['themesInactive'] ?? null) ? max(0, (int) $obs['themesInactive']) : null,
 			$themesUpdates,
 			$cronOverdue,
 			$cronLag,
@@ -258,12 +259,12 @@ final class SiteMetrics {
 			0,
 			0,
 			0,
-			0,
-			0,
-			0,
-			0,
-			0,
-			0,
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
 			0,
 			0,
 			0,
@@ -310,12 +311,12 @@ final class SiteMetrics {
 			is_numeric($row['health_good'] ?? null) ? (int) $row['health_good'] : 0,
 			is_numeric($row['health_recommended'] ?? null) ? (int) $row['health_recommended'] : 0,
 			is_numeric($row['health_critical'] ?? null) ? (int) $row['health_critical'] : 0,
-			is_numeric($row['plugins_active'] ?? null) ? (int) $row['plugins_active'] : 0,
-			is_numeric($row['plugins_inactive'] ?? null) ? (int) $row['plugins_inactive'] : 0,
-			is_numeric($row['plugins_updates'] ?? null) ? (int) $row['plugins_updates'] : 0,
-			is_numeric($row['themes_active'] ?? null) ? (int) $row['themes_active'] : 0,
-			is_numeric($row['themes_inactive'] ?? null) ? (int) $row['themes_inactive'] : 0,
-			is_numeric($row['themes_updates'] ?? null) ? (int) $row['themes_updates'] : 0,
+			is_numeric($row['plugins_active'] ?? null) ? (int) $row['plugins_active'] : null,
+			is_numeric($row['plugins_inactive'] ?? null) ? (int) $row['plugins_inactive'] : null,
+			is_numeric($row['plugins_updates'] ?? null) ? (int) $row['plugins_updates'] : null,
+			is_numeric($row['themes_active'] ?? null) ? (int) $row['themes_active'] : null,
+			is_numeric($row['themes_inactive'] ?? null) ? (int) $row['themes_inactive'] : null,
+			is_numeric($row['themes_updates'] ?? null) ? (int) $row['themes_updates'] : null,
 			is_numeric($row['cron_overdue'] ?? null) ? (int) $row['cron_overdue'] : 0,
 			is_numeric($row['cron_oldest_lag_sec'] ?? null) ? (int) $row['cron_oldest_lag_sec'] : 0,
 			is_numeric($row['autoload_bytes'] ?? null) ? (int) $row['autoload_bytes'] : 0,
@@ -434,12 +435,34 @@ final class SiteMetrics {
 	}
 
 	/**
+	 * Check whether any update is confirmed, even when some inventory is unavailable.
+	 *
+	 * @return bool
+	 */
+	public function hasUpdatesPending(): bool {
+		return self::hasKnownUpdates($this->pluginsUpdatesPending, $this->themesUpdatesPending, $this->details);
+	}
+
+	/**
+	 * @param ?int $plugins Known plugin update count.
+	 * @param ?int $themes Known theme update count.
+	 * @param array<string, mixed> $details Observed update drift.
+	 * @return bool
+	 */
+	private static function hasKnownUpdates(?int $plugins, ?int $themes, array $details): bool {
+		return ($plugins ?? 0) > 0 || ($themes ?? 0) > 0
+			|| (is_array($details['pluginDrift'] ?? null) && $details['pluginDrift'] !== [])
+			|| (is_array($details['themeDrift'] ?? null) && $details['themeDrift'] !== []);
+	}
+
+	/**
 	 * Return total pending plugin and theme updates for this site.
 	 *
-	 * @return int
+	 * @return int|null
 	 */
-	public function totalUpdatesPending(): int {
-		return $this->pluginsUpdatesPending + $this->themesUpdatesPending;
+	public function totalUpdatesPending(): ?int {
+		return $this->pluginsUpdatesPending === null || $this->themesUpdatesPending === null
+			? null : $this->pluginsUpdatesPending + $this->themesUpdatesPending;
 	}
 
 	/**
@@ -499,7 +522,7 @@ final class SiteMetrics {
 	 * @param int|null $tlsExpiryDays Days to TLS expiry.
 	 * @param float $httpErrorRatePct HTTP 4xx/5xx error rate percentage.
 	 * @param float $apdexScore Per-site Apdex score.
-	 * @param int $updatesPending Combined pending plugin/theme updates.
+	 * @param bool $hasUpdates Whether plugin or theme updates were confirmed.
 	 * @param string $lastError Last error string.
 	 * @param Settings $cfg Active threshold settings.
 	 * @return string
@@ -513,7 +536,7 @@ final class SiteMetrics {
 		?int $tlsExpiryDays,
 		float $httpErrorRatePct,
 		float $apdexScore,
-		int $updatesPending,
+		bool $hasUpdates,
 		string $lastError,
 		Settings $cfg,
 	): string {
@@ -540,7 +563,7 @@ final class SiteMetrics {
 			|| ($tlsExpiryDays !== null && $tlsExpiryDays <= $cfg->tlsWarnDays)
 			|| $httpErrorRatePct >= 1.0
 			|| $apdexScore < 0.7
-			|| $updatesPending > 0
+			|| $hasUpdates
 		) {
 			return self::STATUS_DEGRADED;
 		}

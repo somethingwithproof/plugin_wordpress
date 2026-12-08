@@ -203,7 +203,7 @@ final class WordPressClient {
 			// Directory sizes are optional when Site Health permissions are restricted.
 		}
 
-		$plugins = ['active' => 0, 'inactive' => 0, 'updatesPending' => 0, 'drift' => []];
+		$plugins = null;
 
 		try {
 			$pluginResp = $this->getChecked(
@@ -223,7 +223,7 @@ final class WordPressClient {
 			// Authenticated plugin inventory is optional when read scope excludes plugins.
 		}
 
-		$themes = ['active' => 0, 'inactive' => 0, 'updatesPending' => 0, 'drift' => []];
+		$themes = null;
 
 		try {
 			$themeResp = $this->getChecked(
@@ -293,12 +293,12 @@ final class WordPressClient {
 			'siteHealthGood'         => $healthGood,
 			'siteHealthRecommended'  => $healthRecommended,
 			'siteHealthCritical'     => $healthCritical,
-			'pluginsActive'          => $plugins['active'],
-			'pluginsInactive'        => $plugins['inactive'],
-			'pluginsUpdatesPending'  => $plugins['updatesPending'],
-			'themesActive'           => $themes['active'],
-			'themesInactive'         => $themes['inactive'],
-			'themesUpdatesPending'   => $themes['updatesPending'],
+			'pluginsActive'          => $plugins['active'] ?? null,
+			'pluginsInactive'        => $plugins['inactive'] ?? null,
+			'pluginsUpdatesPending'  => $plugins['updatesPending'] ?? null,
+			'themesActive'           => $themes['active'] ?? null,
+			'themesInactive'         => $themes['inactive'] ?? null,
+			'themesUpdatesPending'   => $themes['updatesPending'] ?? null,
 			'cronOverdueCount'       => $telemetry['cron_overdue_count'],
 			'cronOldestLagSeconds'   => $telemetry['cron_oldest_lag_seconds'],
 			'autoloadBytes'          => $telemetry['autoload_bytes'],
@@ -317,8 +317,8 @@ final class WordPressClient {
 				'namespaces'     => $discovery['namespaces'],
 				'directoryBytes' => $directoryBytes,
 				'healthFindings' => $healthFindings,
-				'pluginDrift'    => $plugins['drift'],
-				'themeDrift'     => $themes['drift'],
+				'pluginDrift'    => $plugins['drift'] ?? null,
+				'themeDrift'     => $themes['drift'] ?? null,
 			],
 			'polledAt'               => $polledAt,
 		], $settings);
@@ -453,13 +453,17 @@ final class WordPressClient {
 	 * Parse /wp-json/wp/v2/plugins into active/inactive counts and pending update drift.
 	 *
 	 * @param string $json Raw plugins JSON list.
-	 * @return array{active: int, inactive: int, updatesPending: int, drift: list<array{slug: string, version: string, newVersion: string}>}
+	 * @return array{active: int|null, inactive: int|null, updatesPending: int|null, drift: list<array{slug: string, version: string, newVersion: string}>}
 	 */
 	public static function parsePluginsPayload(string $json): array {
-		$items    = self::decodeJsonList($json);
+		$items = self::decodeJsonList($json);
+		if ($items === null) {
+			return ['active' => null, 'inactive' => null, 'updatesPending' => null, 'drift' => []];
+		}
 		$active   = 0;
 		$inactive = 0;
 		$updates  = 0;
+		$complete = true;
 		$drift    = [];
 
 		foreach ($items as $item) {
@@ -473,7 +477,9 @@ final class WordPressClient {
 
 			$newVersion = self::extractPendingVersion($item);
 
-			if ($newVersion !== '') {
+			if ($newVersion === null) {
+				$complete = false;
+			} elseif ($newVersion !== '') {
 				$updates++;
 				$drift[] = [
 					'slug'       => is_string($item['plugin'] ?? null) ? $item['plugin'] : (is_string($item['name'] ?? null) ? $item['name'] : 'unknown'),
@@ -486,7 +492,7 @@ final class WordPressClient {
 		return [
 			'active'         => $active,
 			'inactive'       => $inactive,
-			'updatesPending' => $updates,
+			'updatesPending' => $complete ? $updates : null,
 			'drift'          => $drift,
 		];
 	}
@@ -495,13 +501,17 @@ final class WordPressClient {
 	 * Parse /wp-json/wp/v2/themes into active/inactive counts and pending update drift.
 	 *
 	 * @param string $json Raw themes JSON list.
-	 * @return array{active: int, inactive: int, updatesPending: int, drift: list<array{slug: string, version: string, newVersion: string}>}
+	 * @return array{active: int|null, inactive: int|null, updatesPending: int|null, drift: list<array{slug: string, version: string, newVersion: string}>}
 	 */
 	public static function parseThemesPayload(string $json): array {
-		$items    = self::decodeJsonList($json);
+		$items = self::decodeJsonList($json);
+		if ($items === null) {
+			return ['active' => null, 'inactive' => null, 'updatesPending' => null, 'drift' => []];
+		}
 		$active   = 0;
 		$inactive = 0;
 		$updates  = 0;
+		$complete = true;
 		$drift    = [];
 
 		foreach ($items as $item) {
@@ -515,7 +525,9 @@ final class WordPressClient {
 
 			$newVersion = self::extractPendingVersion($item);
 
-			if ($newVersion !== '') {
+			if ($newVersion === null) {
+				$complete = false;
+			} elseif ($newVersion !== '') {
 				$updates++;
 				$drift[] = [
 					'slug'       => is_string($item['stylesheet'] ?? null) ? $item['stylesheet'] : 'unknown',
@@ -528,7 +540,7 @@ final class WordPressClient {
 		return [
 			'active'         => $active,
 			'inactive'       => $inactive,
-			'updatesPending' => $updates,
+			'updatesPending' => $complete ? $updates : null,
 			'drift'          => $drift,
 		];
 	}
@@ -683,32 +695,25 @@ final class WordPressClient {
 	}
 
 	/**
-	 * Decode a JSON string into a list of associative object arrays.
+	 * Decode a WordPress inventory collection and require an activation status on every row.
 	 *
-	 * @param string $json Raw JSON array text.
-	 * @return list<array<string, mixed>>
+	 * @param string $json Raw WordPress JSON response.
+	 * @return list<array<string,mixed>>|null Null when the response is incomplete or malformed.
 	 */
-	private static function decodeJsonList(string $json): array {
-		if ($json === '') {
-			return [];
+	private static function decodeJsonList(string $json): ?array {
+		if (!str_starts_with(ltrim($json), '[')) {
+			return null;
 		}
-
-		$decoded = json_decode($json, true);
-
-		if (!is_array($decoded)) {
-			return [];
+		$items = json_decode($json, true);
+		if (!is_array($items) || !array_is_list($items)) {
+			return null;
 		}
-
-		$items = [];
-
-		foreach ($decoded as $entry) {
-			if (is_array($entry)) {
-				/** @var array<string, mixed> $typed */
-				$typed   = $entry;
-				$items[] = $typed;
+		foreach ($items as $item) {
+			if (!is_array($item) || !in_array($item['status'] ?? null, ['active', 'network-active', 'inactive'], true)) {
+				return null;
 			}
 		}
-
+		/** @var list<array<string,mixed>> $items */
 		return $items;
 	}
 
@@ -716,22 +721,22 @@ final class WordPressClient {
 	 * Extract a pending update version string from a WordPress plugin or theme item.
 	 *
 	 * @param array<string, mixed> $item Decoded plugin or theme JSON record.
-	 * @return string Pending version string, or empty string when up to date.
+	 * @return string|null Pending version, an empty string for an explicit negative, or null when unreported.
 	 */
-	private static function extractPendingVersion(array $item): string {
+	private static function extractPendingVersion(array $item): ?string {
 		if (isset($item['update']) && is_array($item['update']) && isset($item['update']['version']) && is_string($item['update']['version'])) {
 			return trim($item['update']['version']);
 		}
 
-		if (isset($item['new_version']) && is_string($item['new_version']) && trim($item['new_version']) !== '') {
+		if (isset($item['new_version']) && is_string($item['new_version'])) {
 			return trim($item['new_version']);
 		}
 
-		if (isset($item['update_available']) && $item['update_available'] === true) {
-			return 'available';
+		if (isset($item['update_available']) && is_bool($item['update_available'])) {
+			return $item['update_available'] ? 'available' : '';
 		}
 
-		return '';
+		return ($item['update'] ?? null) === false ? '' : null;
 	}
 
 	/**

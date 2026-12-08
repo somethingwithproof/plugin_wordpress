@@ -285,12 +285,14 @@ final class SiteRepository {
 	 * Read persisted adaptive poller sizing state for a given poller ID.
 	 *
 	 * @param int $pollerId Cacti poller ID.
+	 * @param int $shardIndex One-based shard index.
+	 * @param int $shardCount Number of shards in the partition.
 	 * @return array{recommendedConcurrency: int, ewmaLatencyMs: float, standingDelayMs: float, codelDropCount: int, lastRunSites: int, lastRunDurationMs: float, updatedAt: int}
 	 */
-	public function loadPollerState(int $pollerId): array {
+	public function loadPollerState(int $pollerId, int $shardIndex = 1, int $shardCount = 1): array {
 		$row = $this->db->fetchRow(
-			'SELECT recommended_concurrency, ewma_latency_ms, standing_delay_ms, codel_drop_count, last_run_sites, last_run_duration_ms, updated_at FROM plugin_wordpress_poller_state WHERE poller_id = ?',
-			[$pollerId]
+			'SELECT recommended_concurrency, ewma_latency_ms, standing_delay_ms, codel_drop_count, last_run_sites, last_run_duration_ms, updated_at FROM plugin_wordpress_poller_state WHERE poller_id = ? AND shard_index = ? AND shard_count = ?',
+			[$pollerId, $shardIndex, $shardCount]
 		);
 
 		if ($row === null) {
@@ -320,6 +322,8 @@ final class SiteRepository {
 	 * Persist adaptive Little's Law and CoDel state for a poller ID.
 	 *
 	 * @param int $pollerId Cacti poller ID.
+	 * @param int $shardIndex One-based shard index.
+	 * @param int $shardCount Number of shards in the partition.
 	 * @param int $recommendedConcurrency Computed worker concurrency.
 	 * @param float $ewmaLatencyMs Updated EWMA probe latency in ms.
 	 * @param float $standingDelayMs Observed standing delay in ms.
@@ -336,10 +340,12 @@ final class SiteRepository {
 		int $codelDropCount,
 		int $lastRunSites,
 		float $lastRunDurationMs,
+		int $shardIndex = 1,
+		int $shardCount = 1,
 	): bool {
 		return $this->db->execute(
-			'REPLACE INTO plugin_wordpress_poller_state (poller_id, recommended_concurrency, ewma_latency_ms, standing_delay_ms, codel_drop_count, last_run_sites, last_run_duration_ms, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-			[$pollerId, $recommendedConcurrency, $ewmaLatencyMs, $standingDelayMs, $codelDropCount, $lastRunSites, $lastRunDurationMs, time()]
+			'REPLACE INTO plugin_wordpress_poller_state (poller_id, shard_index, shard_count, recommended_concurrency, ewma_latency_ms, standing_delay_ms, codel_drop_count, last_run_sites, last_run_duration_ms, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+			[$pollerId, $shardIndex, $shardCount, $recommendedConcurrency, $ewmaLatencyMs, $standingDelayMs, $codelDropCount, $lastRunSites, $lastRunDurationMs, time()]
 		);
 	}
 
