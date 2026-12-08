@@ -25,7 +25,7 @@ This document records the algorithmic complexity review and measured PHP 8.4 per
 - **Complexity**: $O(1)$ per concurrency sizing step; $O(N)$ deterministic sharding via `crc32($slug) % $shardCount`.
 - **Control law**:
   - Computes Little's Law target concurrency $L = \lambda \cdot W$ with arrival rate $\lambda = N / T_{\text{interval}}$, EWMA service time $W$, and 1.25x jitter headroom.
-  - Applies CoDel standing-delay congestion control: when observed sojourn delay exceeds `wordpress_codel_target_ms`, increments drop count and scales concurrency by $1 / \sqrt{\text{count}}$, clamped to `[wordpress_min_concurrency, wordpress_max_concurrency]`.
+  - When queue delay exceeds `wordpress_codel_target_ms`, each shard lowers its recommendation. While the drop count is positive, subsequent sequential passes admit up to that many sites in oldest-first order.
 
 ### `SecretVault` (`lib/Security/SecretVault.php`)
 - **Complexity**: $O(1)$ per site encrypt/decrypt using OpenSSL native AES-256-GCM hardware acceleration (AES-NI / ARMv8 Crypto).

@@ -218,14 +218,17 @@ final class MemoryDbAdapter implements TransactionalDbAdapter {
 
 		$this->pdo->exec(
 			'CREATE TABLE plugin_wordpress_poller_state (
-				poller_id INTEGER PRIMARY KEY,
+				poller_id INTEGER NOT NULL DEFAULT 1,
+				shard_index INTEGER NOT NULL DEFAULT 1,
+				shard_count INTEGER NOT NULL DEFAULT 1,
 				recommended_concurrency INTEGER NOT NULL DEFAULT 2,
 				ewma_latency_ms REAL NOT NULL DEFAULT 0,
 				standing_delay_ms REAL NOT NULL DEFAULT 0,
 				codel_drop_count INTEGER NOT NULL DEFAULT 0,
 				last_run_sites INTEGER NOT NULL DEFAULT 0,
 				last_run_duration_ms REAL NOT NULL DEFAULT 0,
-				updated_at INTEGER NOT NULL DEFAULT 0
+				updated_at INTEGER NOT NULL DEFAULT 0,
+				UNIQUE (poller_id, shard_index, shard_count)
 			)'
 		);
 	}

@@ -29,7 +29,7 @@ final class Schema {
 	/**
 	 * Current database schema version.
 	 */
-	public const VERSION = 3;
+	public const VERSION = 4;
 
 	/**
 	 * Cacti plugin hooks registered by plugin_wordpress.
@@ -159,6 +159,18 @@ final class Schema {
 			[], true, $this->connection
 		)) {
 			Log::error('Unable to enable unknown WordPress inventory counts.');
+			return false;
+		}
+
+		if (!$this->columnExists('plugin_wordpress_poller_state', 'shard_index') && !db_execute_prepared(
+			'ALTER TABLE plugin_wordpress_poller_state
+				ADD COLUMN shard_index int(10) unsigned NOT NULL DEFAULT 1,
+				ADD COLUMN shard_count int(10) unsigned NOT NULL DEFAULT 1,
+				DROP PRIMARY KEY,
+				ADD UNIQUE KEY idx_wp_poller_shard (poller_id, shard_index, shard_count)',
+			[], true, $this->connection
+		)) {
+			Log::error('Unable to migrate WordPress poller state to per-shard keys.');
 			return false;
 		}
 
@@ -425,6 +437,8 @@ final class Schema {
 			'plugin_wordpress_poller_state' => [
 				'columns' => [
 					['name' => 'poller_id', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '1'],
+					['name' => 'shard_index', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '1'],
+					['name' => 'shard_count', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '1'],
 					['name' => 'recommended_concurrency', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '2'],
 					['name' => 'ewma_latency_ms', 'type' => 'double', 'NULL' => false, 'default' => '0'],
 					['name' => 'standing_delay_ms', 'type' => 'double', 'NULL' => false, 'default' => '0'],
@@ -433,9 +447,9 @@ final class Schema {
 					['name' => 'last_run_duration_ms', 'type' => 'double', 'NULL' => false, 'default' => '0'],
 					['name' => 'updated_at', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0'],
 				],
-				'primary' => 'poller_id',
+				'unique_keys' => [['name' => 'idx_wp_poller_shard', 'columns' => ['poller_id', 'shard_index', 'shard_count']]],
 				'type'    => 'InnoDB',
-				'comment' => 'Adaptive queuing and CoDel concurrency state per poller',
+				'comment' => 'Adaptive queuing and CoDel concurrency state per poller shard',
 			],
 		];
 	}

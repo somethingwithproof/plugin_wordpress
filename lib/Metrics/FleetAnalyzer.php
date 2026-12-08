@@ -132,8 +132,10 @@ final class FleetAnalyzer {
 
 			if ($siteUpdates === null) {
 				$inventoryComplete = false;
-			} elseif ($siteUpdates > 0) {
+			} else {
 				$updatesPending += $siteUpdates;
+			}
+			if ($site->hasUpdatesPending()) {
 				$sitesWithUpdates++;
 			}
 

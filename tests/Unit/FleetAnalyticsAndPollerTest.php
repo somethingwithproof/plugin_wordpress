@@ -118,6 +118,19 @@ final class FleetAnalyticsAndPollerTest extends TestCase {
 		$this->assertSame('ttfb_p95_ms', $templates[0]['metricField']);
 	}
 
+	public function testConfirmedUpdatesRemainVisibleWithPartialInventory(): void {
+		$byCount = SiteMetrics::fromObservation(['pluginsUpdatesPending' => 1]);
+		$byDrift = SiteMetrics::fromObservation(['details' => ['themeDrift' => [['slug' => 'example']]]]);
+		$complete = SiteMetrics::fromObservation(['pluginsUpdatesPending' => 0, 'themesUpdatesPending' => 0]);
+		$this->assertSame(SiteMetrics::STATUS_DEGRADED, $byCount->status);
+		$this->assertSame(SiteMetrics::STATUS_DEGRADED, $byDrift->status);
+		$this->assertSame(SiteMetrics::STATUS_HEALTHY, $complete->status);
+		$fleet = (new FleetAnalyzer())->analyze([$byCount, $byDrift, $complete]);
+		$this->assertSame(2, $fleet['updateDrift']['sitesWithUpdates']);
+		$this->assertNull($fleet['updateDrift']['totalPending']);
+		$this->assertNull($fleet['counts']['updates_pending']);
+	}
+
 	public function testAdaptivePollerSizerLittlesLawCodelAndSharding(): void {
 		$sizer = new AdaptivePollerSizer();
 
@@ -224,6 +237,22 @@ final class FleetAnalyticsAndPollerTest extends TestCase {
 			$this->assertSame(2, $secondRun['polled']);
 			$this->assertGreaterThanOrEqual(10.0, $secondRun['sizing']['standingDelayMs']);
 			$this->assertSame('backoff', $secondRun['sizing']['codelState']);
+
+			$repo->upsertSite([
+				'slug' => 'shop-north', 'name' => 'North', 'base_url' => 'https://north.example.com',
+				'poller_id' => 1, 'enabled' => true, 'username' => 'monitor',
+			]);
+			$limited = $poller->pollFleet(1);
+			$this->assertSame(2, $limited['polled']);
+			$this->assertSame(1, $limited['skipped']);
+			$this->assertSame('shop-north', $limited['snapshots'][0]->slug);
+
+			$repo->savePollerState(1, 3, 100.0, 120.0, 4, 2, 200.0, 1, 2);
+			$shardState = $repo->loadPollerState(1, 1, 2);
+			$poller->pollFleet(1, 2, 2);
+			$this->assertSame($shardState, $repo->loadPollerState(1, 1, 2));
+			$this->assertSame(0, $repo->loadPollerState(1, 1, 3)['codelDropCount']);
+			$this->assertSame($limited['sizing']['codelDropCount'], $repo->loadPollerState(1)['codelDropCount']);
 
 			$probe = $poller->probeSite('shop-us', false);
 			$this->assertNotNull($probe);

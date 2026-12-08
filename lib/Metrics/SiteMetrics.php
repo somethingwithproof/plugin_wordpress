@@ -161,6 +161,10 @@ final class SiteMetrics {
 		$httpErrorRatePct = is_numeric($obs['httpErrorRatePct'] ?? null) ? max(0.0, (float) $obs['httpErrorRatePct']) : 0.0;
 		$lastError        = is_string($obs['lastError'] ?? null) ? $obs['lastError'] : '';
 
+		$details = is_array($obs['details'] ?? null) ? $obs['details'] : [];
+		/** @var array<string, mixed> $typedDetails */
+		$typedDetails = $details;
+
 		$status = self::classifyStatus(
 			$healthCritical,
 			$healthRec,
@@ -170,14 +174,11 @@ final class SiteMetrics {
 			$tlsExpiryDays,
 			$httpErrorRatePct,
 			$apdexScore,
-			($pluginsUpdates ?? 0) + ($themesUpdates ?? 0),
+			self::hasKnownUpdates($pluginsUpdates, $themesUpdates, $typedDetails),
 			$lastError,
 			$cfg
 		);
 
-		$details = is_array($obs['details'] ?? null) ? $obs['details'] : [];
-		/** @var array<string, mixed> $typedDetails */
-		$typedDetails = $details;
 
 		return new self(
 			is_string($obs['slug'] ?? null) ? $obs['slug'] : 'unknown',
@@ -434,6 +435,27 @@ final class SiteMetrics {
 	}
 
 	/**
+	 * Check whether any update is confirmed, even when some inventory is unavailable.
+	 *
+	 * @return bool
+	 */
+	public function hasUpdatesPending(): bool {
+		return self::hasKnownUpdates($this->pluginsUpdatesPending, $this->themesUpdatesPending, $this->details);
+	}
+
+	/**
+	 * @param ?int $plugins Known plugin update count.
+	 * @param ?int $themes Known theme update count.
+	 * @param array<string, mixed> $details Observed update drift.
+	 * @return bool
+	 */
+	private static function hasKnownUpdates(?int $plugins, ?int $themes, array $details): bool {
+		return ($plugins ?? 0) > 0 || ($themes ?? 0) > 0
+			|| (is_array($details['pluginDrift'] ?? null) && $details['pluginDrift'] !== [])
+			|| (is_array($details['themeDrift'] ?? null) && $details['themeDrift'] !== []);
+	}
+
+	/**
 	 * Return total pending plugin and theme updates for this site.
 	 *
 	 * @return int|null
@@ -500,7 +522,7 @@ final class SiteMetrics {
 	 * @param int|null $tlsExpiryDays Days to TLS expiry.
 	 * @param float $httpErrorRatePct HTTP 4xx/5xx error rate percentage.
 	 * @param float $apdexScore Per-site Apdex score.
-	 * @param int $updatesPending Combined pending plugin/theme updates.
+	 * @param bool $hasUpdates Whether plugin or theme updates were confirmed.
 	 * @param string $lastError Last error string.
 	 * @param Settings $cfg Active threshold settings.
 	 * @return string
@@ -514,7 +536,7 @@ final class SiteMetrics {
 		?int $tlsExpiryDays,
 		float $httpErrorRatePct,
 		float $apdexScore,
-		int $updatesPending,
+		bool $hasUpdates,
 		string $lastError,
 		Settings $cfg,
 	): string {
@@ -541,7 +563,7 @@ final class SiteMetrics {
 			|| ($tlsExpiryDays !== null && $tlsExpiryDays <= $cfg->tlsWarnDays)
 			|| $httpErrorRatePct >= 1.0
 			|| $apdexScore < 0.7
-			|| $updatesPending > 0
+			|| $hasUpdates
 		) {
 			return self::STATUS_DEGRADED;
 		}
