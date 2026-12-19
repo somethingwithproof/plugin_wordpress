@@ -21,27 +21,25 @@ declare(strict_types=1);
 
 namespace Somethingwithproof\WordPress\Tests\Integration;
 
-use PHPUnit\Framework\TestCase;
 use Somethingwithproof\WordPress\Metrics\SiteMetrics;
 use Somethingwithproof\WordPress\Pages;
 use Somethingwithproof\WordPress\Schema;
 use Somethingwithproof\WordPress\Settings;
 
-final class MariaDbIntegrationTest extends TestCase {
-	public function testSchemaHooksRealmsVaultSnapshotsAndScriptServerOnLiveMariaDb(): void {
+it('schema hooks realms vault snapshots and script server on live maria db', function () {
 		$schema = new Schema(false);
-		$this->assertTrue($schema->isCurrent());
-		$this->assertTrue($schema->hooksRegistered());
+		expect($schema->isCurrent())->toBeTrue();
+		expect($schema->hooksRegistered())->toBeTrue();
 
 		// Repeated upgrade is idempotent.
-		$this->assertTrue(plugin_wordpress_upgrade());
+		expect(plugin_wordpress_upgrade())->toBeTrue();
 
 		$realmCount = (int) db_fetch_cell_prepared('SELECT COUNT(*) FROM plugin_realms WHERE plugin = ?', ['wordpress']);
-		$this->assertSame(count(Pages::realms()), $realmCount);
+		expect($realmCount)->toBe(count(Pages::realms()));
 
 		$priorSettings = wordpress_settings();
 		$keyFile       = tempnam(sys_get_temp_dir(), 'cacti_wp_ci_key_');
-		$this->assertIsString($keyFile);
+		expect($keyFile)->toBeString();
 		file_put_contents($keyFile, bin2hex(random_bytes(32)));
 		chmod($keyFile, 0600);
 
@@ -53,22 +51,22 @@ final class MariaDbIntegrationTest extends TestCase {
 				'wordpress_autoload_warn_bytes' => 819200,
 				'wordpress_autoload_crit_bytes' => 2097152,
 			]);
-			$this->assertTrue(wordpress_save_settings($updated));
-			$this->assertSame($keyFile, wordpress_settings()->vaultKeyFile);
+			expect(wordpress_save_settings($updated))->toBeTrue();
+			expect(wordpress_settings()->vaultKeyFile)->toBe($keyFile);
 
 			$repo  = wordpress_repository();
 			$vault = wordpress_vault();
 
-			$this->assertTrue($repo->upsertSite([
+			expect($repo->upsertSite([
 				'slug'      => 'ci-wp-site',
 				'name'      => 'CI WordPress Site',
 				'base_url'  => 'https://ci-wp.example.com',
 				'username'  => 'cacti-monitor',
 				'poller_id' => 1,
 				'enabled'   => true,
-			]));
-			$this->assertTrue($vault->store('ci-wp-site', 'AbCd 1234 EfGh 5678 IjKl 9012'));
-			$this->assertSame('AbCd 1234 EfGh 5678 IjKl 9012', $vault->retrieve('ci-wp-site'));
+			]))->toBeTrue();
+			expect($vault->store('ci-wp-site', 'AbCd 1234 EfGh 5678 IjKl 9012'))->toBeTrue();
+			expect($vault->retrieve('ci-wp-site'))->toBe('AbCd 1234 EfGh 5678 IjKl 9012');
 
 			$snapshot = SiteMetrics::fromObservation([
 				'slug'                   => 'ci-wp-site',
@@ -98,11 +96,11 @@ final class MariaDbIntegrationTest extends TestCase {
 				'httpErrorRatePct'       => 0.1,
 			], $updated);
 
-			$this->assertTrue($repo->saveSnapshot($snapshot));
+			expect($repo->saveSnapshot($snapshot))->toBeTrue();
 			$loaded = $repo->findSnapshot('ci-wp-site');
-			$this->assertNotNull($loaded);
-			$this->assertSame(SiteMetrics::STATUS_HEALTHY, $loaded->status);
-			$this->assertSame(64, $loaded->tlsExpiryDays);
+			expect($loaded)->not->toBeNull();
+			expect($loaded->status)->toBe(SiteMetrics::STATUS_HEALTHY);
+			expect($loaded->tlsExpiryDays)->toBe(64);
 
 			// Verify script-server output against live MariaDB snapshot using exact token matching.
 			$ssOut   = ss_wordpress_stats(1);
@@ -116,36 +114,35 @@ final class MariaDbIntegrationTest extends TestCase {
 				}
 			}
 
-			$this->assertSame('1', $metrics['sites_total'] ?? null);
-			$this->assertSame('1', $metrics['sites_healthy'] ?? null);
-			$this->assertSame('64', $metrics['tls_min_expiry_days'] ?? null);
+			expect($metrics['sites_total'] ?? null)->toBe('1');
+			expect($metrics['sites_healthy'] ?? null)->toBe('1');
+			expect($metrics['tls_min_expiry_days'] ?? null)->toBe('64');
 
 			// Verify canonical ecosystem hooks.
 			$checks = wordpress_doctor_register_checks(['mode' => 'run', 'plugin' => 'wordpress']);
-			$this->assertIsArray($checks);
-			$this->assertCount(4, $checks);
+			expect($checks)->toBeArray();
+			expect($checks)->toHaveCount(4);
 
 			foreach ($checks as $check) {
-				$this->assertSame('wordpress', $check['plugin']);
-				$this->assertSame('ok', $check['status']);
+				expect($check['plugin'])->toBe('wordpress');
+				expect($check['status'])->toBe('ok');
 			}
 
 			$debug = wordpress_doctor_register_debug_info(['plugin' => 'wordpress']);
-			$this->assertIsArray($debug);
-			$this->assertCount(1, $debug);
-			$this->assertSame('wordpress.overview', $debug[0]['id']);
-			$this->assertStringNotContainsString('AbCd 1234', json_encode($debug, JSON_THROW_ON_ERROR));
+			expect($debug)->toBeArray();
+			expect($debug)->toHaveCount(1);
+			expect($debug[0]['id'])->toBe('wordpress.overview');
+			expect(json_encode($debug, JSON_THROW_ON_ERROR))->not->toContain('AbCd 1234');
 
 			$resources = wordpress_api_register_resources([]);
-			$this->assertIsArray($resources);
-			$this->assertCount(2, $resources);
-			$this->assertSame('wordpressSites', $resources[0]['collection']);
-			$this->assertSame('wordpressHealth', $resources[1]['collection']);
+			expect($resources)->toBeArray();
+			expect($resources)->toHaveCount(2);
+			expect($resources[0]['collection'])->toBe('wordpressSites');
+			expect($resources[1]['collection'])->toBe('wordpressHealth');
 		} finally {
 			wordpress_repository()->deleteSite('ci-wp-site');
 			wordpress_vault()->delete('ci-wp-site');
 			wordpress_save_settings($priorSettings);
 			@unlink($keyFile);
 		}
-	}
-}
+	});
