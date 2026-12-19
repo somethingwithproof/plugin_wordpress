@@ -21,7 +21,6 @@ declare(strict_types=1);
 
 namespace Somethingwithproof\WordPress\Tests\Unit;
 
-use PHPUnit\Framework\TestCase;
 use Somethingwithproof\WordPress\Cli\CliRunner;
 use Somethingwithproof\WordPress\Client\HttpResponse;
 use Somethingwithproof\WordPress\Client\HttpTransport;
@@ -43,8 +42,7 @@ use Somethingwithproof\WordPress\Security\SecretVault;
 use Somethingwithproof\WordPress\Security\SecurityException;
 use Somethingwithproof\WordPress\Settings;
 
-final class EdgeCasesAndCoverageTest extends TestCase {
-	public function testDoctorChecksAllSeverityBranches(): void {
+it('doctor checks all severity branches', function () {
 		$db      = new MemoryDbAdapter();
 		$repo    = new SiteRepository($db);
 		$keyFile = tempnam(sys_get_temp_dir(), 'wpdoc_');
@@ -67,13 +65,10 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 			], $settings));
 
 			$okChecks = DoctorChecks::buildChecks(static fn (): SecretVault => $vault, static fn (): SiteRepository => $repo, static fn (): Settings => $settings, 'run');
-			$this->assertSame(
-				['wordpress.vault_keyfile', 'wordpress.fleet_health', 'wordpress.cron_and_autoload', 'wordpress.tls_expiry'],
-				array_column($okChecks, 'id')
-			);
+			expect(array_column($okChecks, 'id'))->toBe(['wordpress.vault_keyfile', 'wordpress.fleet_health', 'wordpress.cron_and_autoload', 'wordpress.tls_expiry']);
 
 			foreach ($okChecks as $check) {
-				$this->assertSame('ok', $check['status'], $check['id']);
+				expect($check['status'])->toBe('ok', $check['id']);
 			}
 
 			// 2. Degraded fleet -> warn statuses for fleet, cron/autoload, TLS.
@@ -90,10 +85,10 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 			], $settings));
 
 			$warnChecks = DoctorChecks::buildChecks(static fn (): SecretVault => $vault, static fn (): SiteRepository => $repo, static fn (): Settings => $settings, 'run');
-			$this->assertSame('ok', $warnChecks[0]['status']);
-			$this->assertSame('warn', $warnChecks[1]['status']);
-			$this->assertSame('warn', $warnChecks[2]['status']);
-			$this->assertSame('warn', $warnChecks[3]['status']);
+			expect($warnChecks[0]['status'])->toBe('ok');
+			expect($warnChecks[1]['status'])->toBe('warn');
+			expect($warnChecks[2]['status'])->toBe('warn');
+			expect($warnChecks[3]['status'])->toBe('warn');
 
 			// 3. Critical fleet + unreadable keyfile -> fail statuses across all 4 checks.
 			$repo->saveSnapshot(SiteMetrics::fromObservation([
@@ -111,24 +106,24 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 
 			$badVault   = new SecretVault($db, '/nonexistent/vault.key');
 			$failChecks = DoctorChecks::buildChecks(static fn (): SecretVault => $badVault, static fn (): SiteRepository => $repo, static fn (): Settings => $settings, 'run');
-			$this->assertSame('fail', $failChecks[0]['status']);
-			$this->assertSame('fail', $failChecks[1]['status']);
-			$this->assertSame('fail', $failChecks[2]['status']);
-			$this->assertSame('fail', $failChecks[3]['status']);
+			expect($failChecks[0]['status'])->toBe('fail');
+			expect($failChecks[1]['status'])->toBe('fail');
+			expect($failChecks[2]['status'])->toBe('fail');
+			expect($failChecks[3]['status'])->toBe('fail');
 		} finally {
 			@unlink($keyFile);
 		}
-	}
+	});
 
-	public function testFleetAnalyzerEmptyZeroMadAndAllApdexBands(): void {
+it('fleet analyzer empty zero mad and all apdex bands', function () {
 		$settings = new Settings();
 		$analyzer = new FleetAnalyzer($settings);
 
 		// Empty fleet.
 		$empty = $analyzer->analyze([]);
-		$this->assertSame(0, $empty['counts']['sites_total']);
-		$this->assertSame('unacceptable', $empty['apdex']['rating']);
-		$this->assertSame(0.0, SiteMetrics::computeApdex([], 500));
+		expect($empty['counts']['sites_total'])->toBe(0);
+		expect($empty['apdex']['rating'])->toBe('unacceptable');
+		expect(SiteMetrics::computeApdex([], 500))->toBe(0.0);
 
 		// Zero-MAD constant baseline + extreme outlier triggers MAD==0 fallback detection.
 		$flatSites = [];
@@ -141,23 +136,23 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 		$flatSites[] = SiteMetrics::unreachable('down-1', 'Down', 'https://down.example.com', 1, 'Timeout', time());
 
 		$res = $analyzer->analyze($flatSites);
-		$this->assertSame(0.0, $res['latency']['madMs']);
-		$this->assertSame(1, $res['latency']['anomalyCount']);
-		$this->assertSame('spike-1', $res['latency']['anomalies'][0]['slug']);
-		$this->assertSame(1, $res['counts']['sites_unreachable']);
+		expect($res['latency']['madMs'])->toBe(0.0);
+		expect($res['latency']['anomalyCount'])->toBe(1);
+		expect($res['latency']['anomalies'][0]['slug'])->toBe('spike-1');
+		expect($res['counts']['sites_unreachable'])->toBe(1);
 
 		// Cover Apdex rating bands: poor (~0.50), fair (~0.75), good (~0.90), excellent (~1.0).
 		$poor = $analyzer->analyze([
 			SiteMetrics::fromObservation(['slug' => 'p1', 'ttfbMs' => 1000.0], $settings),
 			SiteMetrics::fromObservation(['slug' => 'p2', 'ttfbMs' => 1000.0], $settings),
 		]);
-		$this->assertSame('poor', $poor['apdex']['rating']);
+		expect($poor['apdex']['rating'])->toBe('poor');
 
 		$fair = $analyzer->analyze([
 			SiteMetrics::fromObservation(['slug' => 'f1', 'ttfbMs' => 100.0], $settings),
 			SiteMetrics::fromObservation(['slug' => 'f2', 'ttfbMs' => 1000.0], $settings),
 		]);
-		$this->assertSame('fair', $fair['apdex']['rating']);
+		expect($fair['apdex']['rating'])->toBe('fair');
 
 		$good = $analyzer->analyze([
 			SiteMetrics::fromObservation(['slug' => 'g1', 'ttfbMs' => 100.0], $settings),
@@ -166,10 +161,10 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 			SiteMetrics::fromObservation(['slug' => 'g4', 'ttfbMs' => 100.0], $settings),
 			SiteMetrics::fromObservation(['slug' => 'g5', 'ttfbMs' => 1000.0], $settings),
 		]);
-		$this->assertSame('good', $good['apdex']['rating']);
-	}
+		expect($good['apdex']['rating'])->toBe('good');
+	});
 
-	public function testCascProviderPlanApplyCreateUpdateAndErrors(): void {
+it('casc provider plan apply create update and errors', function () {
 		$db       = new MemoryDbAdapter();
 		$repo     = new SiteRepository($db);
 		$settings = new Settings();
@@ -183,7 +178,7 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 		]);
 
 		// Invalid registrar without register() returns false.
-		$this->assertFalse(CascProvider::register(new \stdClass(), static fn (): Settings => $saved, static fn (Settings $s): bool => true, static fn (): SiteRepository => $repo));
+		expect(CascProvider::register(new \stdClass(), static fn (): Settings => $saved, static fn (Settings $s): bool => true, static fn (): SiteRepository => $repo))->toBeFalse();
 
 		$desc = CascProvider::descriptor(
 			static function () use (&$saved): Settings {
@@ -197,12 +192,12 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 			static fn (): SiteRepository => $repo
 		);
 
-		$this->assertNotEmpty(($desc['validate'])(['unknown' => 1]));
+		expect(($desc['validate'])(['unknown' => 1]))->not->toBeEmpty();
 		$errPlan = ($desc['plan'])(['unknown' => 1], []);
-		$this->assertSame('error', $errPlan[0]['operation']);
+		expect($errPlan[0]['operation'])->toBe('error');
 
 		$errApply = ($desc['apply'])(['unknown' => 1], 'hash', []);
-		$this->assertFalse($errApply['ok']);
+		expect($errApply['ok'])->toBeFalse();
 
 		// Create new site + update existing site in one plan/apply.
 		$desired = [
@@ -229,14 +224,14 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 		$planHash = YamlXmlCodec::planHash($desired, $plan);
 		$applied  = ($desc['apply'])($desired, $planHash, []);
 
-		$this->assertTrue($applied['ok']);
-		$this->assertSame(2, $applied['sitesApplied']);
-		$this->assertSame(450, $saved->pollInterval);
-		$this->assertSame('Existing Renamed', $repo->findSite('existing-wp')['name']);
-		$this->assertNotNull($repo->findSite('new-wp'));
-	}
+		expect($applied['ok'])->toBeTrue();
+		expect($applied['sitesApplied'])->toBe(2);
+		expect($saved->pollInterval)->toBe(450);
+		expect($repo->findSite('existing-wp')['name'])->toBe('Existing Renamed');
+		expect($repo->findSite('new-wp'))->not->toBeNull();
+	});
 
-	public function testCliRunnerFileOptionsErrorPathsAndYamlXmlEdgeCases(): void {
+it('cli runner file options error paths and yaml xml edge cases', function () {
 		$db       = new MemoryDbAdapter();
 		$repo     = new SiteRepository($db);
 		$settings = new Settings();
@@ -266,14 +261,14 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 		file_put_contents($tmpYaml, $exported);
 
 		try {
-			$this->assertSame(0, $runner->run(['validate', '--file', $tmpYaml])['exitCode']);
-			$this->assertSame(0, $runner->run(['plan', '--file=' . $tmpYaml])['exitCode']);
-			$this->assertSame(1, $runner->run(['validate', '--file=/nonexistent/file.yaml'])['exitCode']);
-			$this->assertSame(1, $runner->run(['validate'], "settings:\n  unknown_key: 1\n")['exitCode']);
-			$this->assertSame(1, $runner->run(['plan'], "settings:\n  unknown_key: 1\n")['exitCode']);
-			$this->assertSame(2, $runner->run(['health', '--format=xml'])['exitCode']);
-			$this->assertSame(2, $runner->run(['probe'])['exitCode']);
-			$this->assertSame(1, $runner->run(['probe', '--site=nope'])['exitCode']);
+			expect($runner->run(['validate', '--file', $tmpYaml])['exitCode'])->toBe(0);
+			expect($runner->run(['plan', '--file=' . $tmpYaml])['exitCode'])->toBe(0);
+			expect($runner->run(['validate', '--file=/nonexistent/file.yaml'])['exitCode'])->toBe(1);
+			expect($runner->run(['validate'], "settings:\n  unknown_key: 1\n")['exitCode'])->toBe(1);
+			expect($runner->run(['plan'], "settings:\n  unknown_key: 1\n")['exitCode'])->toBe(1);
+			expect($runner->run(['health', '--format=xml'])['exitCode'])->toBe(2);
+			expect($runner->run(['probe'])['exitCode'])->toBe(2);
+			expect($runner->run(['probe', '--site=nope'])['exitCode'])->toBe(1);
 
 			$repo->upsertSite([
 				'slug'     => 'cli-site',
@@ -282,8 +277,8 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 				'username' => 'ro',
 			]);
 			$probeJson = $runner->run(['probe', '--site=cli-site', '--format=json']);
-			$this->assertSame(0, $probeJson['exitCode']);
-			$this->assertStringContainsString('"cli-site"', $probeJson['stdout']);
+			expect($probeJson['exitCode'])->toBe(0);
+			expect($probeJson['stdout'])->toContain('"cli-site"');
 		} finally {
 			@unlink($tmpYaml);
 		}
@@ -305,11 +300,11 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 
 		// Double-quoted YAML scalars and comments.
 		$parsed = YamlXmlCodec::decode("# comment\nsettings:\n  wordpress_user_agent: \"Custom-Agent/1.0\"\n  wordpress_uninstall_keep_tables: true\nsites: []\n");
-		$this->assertSame('Custom-Agent/1.0', $parsed['settings']['wordpress_user_agent']);
-		$this->assertTrue($parsed['settings']['wordpress_uninstall_keep_tables']);
-	}
+		expect($parsed['settings']['wordpress_user_agent'])->toBe('Custom-Agent/1.0');
+		expect($parsed['settings']['wordpress_uninstall_keep_tables'])->toBeTrue();
+	});
 
-	public function testOutboundGuardSettingsRepositoryAndSetupEdgeCases(): void {
+it('outbound guard settings repository and setup edge cases', function () {
 		// Settings clamping edge cases (crit < warn, tlsCrit > tlsWarn, maxConc < minConc, bool strings).
 		$s = Settings::fromRow([
 			'wordpress_autoload_warn_bytes'   => 2000000,
@@ -322,22 +317,22 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 			'wordpress_allowlist_cidrs'       => ' 10.0.0.0/8 ',
 			'wordpress_uninstall_keep_tables' => 'on',
 		]);
-		$this->assertSame(2000000, $s->autoloadCritBytes);
-		$this->assertSame(10, $s->tlsCritDays);
-		$this->assertSame(16, $s->maxConcurrency);
-		$this->assertSame(['a.internal', '*.b.internal'], $s->parsedAllowlistHosts());
-		$this->assertSame(['10.0.0.0/8'], $s->parsedAllowlistCidrs());
-		$this->assertTrue($s->uninstallKeepTables);
-		$this->assertSame('on', $s->toCactiSettingsMap()['wordpress_uninstall_keep_tables']);
+		expect($s->autoloadCritBytes)->toBe(2000000);
+		expect($s->tlsCritDays)->toBe(10);
+		expect($s->maxConcurrency)->toBe(16);
+		expect($s->parsedAllowlistHosts())->toBe(['a.internal', '*.b.internal']);
+		expect($s->parsedAllowlistCidrs())->toBe(['10.0.0.0/8']);
+		expect($s->uninstallKeepTables)->toBeTrue();
+		expect($s->toCactiSettingsMap()['wordpress_uninstall_keep_tables'])->toBe('on');
 
 		// OutboundGuard IPv6, CIDR invalid masks, exact host allowlist.
 		$guard = new OutboundGuard(['exact.internal'], ['fc00::/7']);
-		$this->assertTrue($guard->isHostAllowlisted('exact.internal'));
-		$this->assertTrue($guard->isIpAllowlisted('fd12:3456::1'));
-		$this->assertTrue($guard->isBlockedIp('not-an-ip'));
-		$this->assertFalse(OutboundGuard::ipInCidr('10.0.0.1', 'invalid-cidr'));
-		$this->assertFalse(OutboundGuard::ipInCidr('10.0.0.1', '10.0.0.0/99'));
-		$this->assertFalse(OutboundGuard::ipInCidr('10.0.0.1', '::1/128'));
+		expect($guard->isHostAllowlisted('exact.internal'))->toBeTrue();
+		expect($guard->isIpAllowlisted('fd12:3456::1'))->toBeTrue();
+		expect($guard->isBlockedIp('not-an-ip'))->toBeTrue();
+		expect(OutboundGuard::ipInCidr('10.0.0.1', 'invalid-cidr'))->toBeFalse();
+		expect(OutboundGuard::ipInCidr('10.0.0.1', '10.0.0.0/99'))->toBeFalse();
+		expect(OutboundGuard::ipInCidr('10.0.0.1', '::1/128'))->toBeFalse();
 
 		// ConfigSchema site validation edge cases.
 		$siteErrors = ConfigSchema::validateSite([
@@ -352,7 +347,7 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 			'timeout_read'    => 99,
 			'apdex_t_ms'      => 1,
 		]);
-		$this->assertCount(10, $siteErrors);
+		expect($siteErrors)->toHaveCount(10);
 
 		// Duplicate slugs and non-array sites entry.
 		$dupErrors = ConfigSchema::validate([
@@ -361,65 +356,66 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 				['slug' => 'dup-1', 'name' => 'B', 'base_url' => 'https://b.example.com', 'username' => 'u', 'secret_ref' => 'vault:wordpress:dup-1'],
 			],
 		]);
-		$this->assertNotEmpty($dupErrors);
+		expect($dupErrors)->not->toBeEmpty();
 
 		// AdaptivePollerSizer convergence downward and invalid shard index.
 		$sizer = new AdaptivePollerSizer();
 		$down  = $sizer->size(10, 300, 100.0, 10.0, ['recommendedConcurrency' => 12, 'ewmaLatencyMs' => 100.0, 'codelDropCount' => 1], 500, 2, 32);
-		$this->assertSame(11, $down['recommendedConcurrency']);
-		$this->assertSame(0, $down['codelDropCount']);
+		expect($down['recommendedConcurrency'])->toBe(11);
+		expect($down['codelDropCount'])->toBe(0);
 
 		// Repository upsert update + delete + invalid upsert exception.
 		$repo = new SiteRepository(new MemoryDbAdapter());
-		$this->assertTrue($repo->upsertSite(['slug' => 'up-1', 'name' => 'V1', 'base_url' => 'https://v1.example.com', 'username' => 'u']));
-		$this->assertTrue($repo->upsertSite(['slug' => 'up-1', 'name' => 'V2', 'base_url' => 'https://v1.example.com', 'username' => 'u']));
-		$this->assertSame('V2', $repo->findSite('up-1')['name']);
-		$this->assertTrue($repo->deleteSite('up-1'));
-		$this->assertNull($repo->findSite('up-1'));
+		expect($repo->upsertSite(['slug' => 'up-1', 'name' => 'V1', 'base_url' => 'https://v1.example.com', 'username' => 'u']))->toBeTrue();
+		expect($repo->upsertSite(['slug' => 'up-1', 'name' => 'V2', 'base_url' => 'https://v1.example.com', 'username' => 'u']))->toBeTrue();
+		expect($repo->findSite('up-1')['name'])->toBe('V2');
+		expect($repo->deleteSite('up-1'))->toBeTrue();
+		expect($repo->findSite('up-1'))->toBeNull();
 
 		// McpAbilities invalid registrar + userHasViewRealm without DB returns false.
 		McpAbilities::register(new \stdClass(), static fn (): SiteRepository => $repo, static fn (): Settings => $s, static fn (int $u): bool => false);
-		$this->assertFalse(McpAbilities::userHasViewRealm(0));
+		expect(McpAbilities::userHasViewRealm(0))->toBeFalse();
 
 		// ApiResources list handlers on empty repo.
 		$api = ApiResources::build(static fn (): SiteRepository => $repo, static fn (): Settings => $s);
-		$this->assertSame([], ($api[0]['handlers']['list'])());
-		$this->assertSame([], ($api[1]['handlers']['list'])());
+		expect(($api[0]['handlers']['list'])())->toBe([]);
+		expect(($api[1]['handlers']['list'])())->toBe([]);
 
 		// Setup denied 403 path and wordpress_save_settings without DB returns false.
 		$GLOBALS['__wp_current_page']   = 'wordpress_admin.php';
 		$GLOBALS['__wp_allowed_realms'] = [];
 		$_SESSION['sess_user_id']       = 5;
-		$this->assertFalse(wordpress_page_start());
-		$this->assertFalse(wordpress_save_settings($s));
+		expect(wordpress_page_start())->toBeFalse();
+		expect(wordpress_save_settings($s))->toBeFalse();
 
-		$this->expectException(\InvalidArgumentException::class);
-		$repo->upsertSite(['slug' => 'INVALID!']);
-	}
+		expect(static function () use ($repo): void {
+			$repo->upsertSite(['slug' => 'INVALID!']);
+		})->toThrow(\InvalidArgumentException::class);
+	});
 
-	public function testAuditRegressionBoundaries(): void {
+it('audit regression boundaries', function () {
 		$settings = new Settings(maxResponseBytes: 99999999);
-		$this->assertSame(Settings::DEFAULT_MAX_RESPONSE_BYTES, $settings->maxResponseBytes);
+		expect($settings->maxResponseBytes)->toBe(Settings::DEFAULT_MAX_RESPONSE_BYTES);
 
 		// Truncate-then-trim userAgent preserves normalization on reload.
 		$trimmedUa = Settings::fromRow(['wordpress_user_agent' => str_repeat('a', 127) . '   ']);
-		$this->assertSame(str_repeat('a', 127), $trimmedUa->userAgent);
+		expect($trimmedUa->userAgent)->toBe(str_repeat('a', 127));
 
 		// Numeric-only wpVersion does not cause TypeError in FleetAnalyzer::highestVersion().
 		$analyzer   = new FleetAnalyzer($settings);
 		$numVerSite = SiteMetrics::fromObservation(['slug' => 'num-wp', 'wpVersion' => '6', 'ttfbMs' => 100.0, 'themesInactive' => 2], $settings);
 		$numVerRes  = $analyzer->analyze([$numVerSite]);
-		$this->assertSame('6', $numVerRes['updateDrift']['latestWpVersion']);
-		$this->assertSame(2, $numVerSite->toArray()['themesInactive']);
+		expect($numVerRes['updateDrift']['latestWpVersion'])->toBe('6');
+		expect($numVerSite->toArray()['themesInactive'])->toBe(2);
 
 		// First congested interval reduces concurrency above minC.
 		$sizer  = new AdaptivePollerSizer();
 		$first  = $sizer->size(100, 300, 500.0, 900.0, ['recommendedConcurrency' => 16, 'ewmaLatencyMs' => 500.0, 'codelDropCount' => 0], 500, 2, 32);
-		$this->assertSame('backoff', $first['codelState']);
-		$this->assertLessThan(16, $first['recommendedConcurrency']);
+		expect($first['codelState'])->toBe('backoff');
+		expect($first['recommendedConcurrency'])->toBeLessThan(16);
 
 		// OutboundGuard rejects fractional CIDR prefix.
-		$this->assertFalse(OutboundGuard::ipInCidr('10.0.0.1', '10.0.0.0/8.5'));
+		expect(OutboundGuard::ipInCidr('10.0.0.1', '10.0.0.0/8.5'))->toBeFalse();
 
 		// ConfigSchema rejects >255-char URL, non-boolean site flags, and tls_crit > tls_warn.
 		$longUrlErrors = ConfigSchema::validateSite([
@@ -431,8 +427,8 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 			'verify_tls'       => 1,
 			'allow_private_ip' => 'false',
 		]);
-		$this->assertCount(4, $longUrlErrors);
-		$this->assertNotEmpty(ConfigSchema::validate(['wordpress_tls_warn_days' => 5, 'wordpress_tls_crit_days' => 10]));
+		expect($longUrlErrors)->toHaveCount(4);
+		expect(ConfigSchema::validate(['wordpress_tls_warn_days' => 5, 'wordpress_tls_crit_days' => 10]))->not->toBeEmpty();
 
 		// YamlXmlCodec rejects malformed YAML lines and invalid XML integers.
 		try {
@@ -458,11 +454,11 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 		$guard  = new OutboundGuard([], [], 5, 10, 2097152, true, static fn (string $h): array => ['93.184.216.34']);
 		$client = new WordPressClient($badTransport, $guard);
 		$nonWp  = $client->pollSite(['slug' => 'not-wp', 'name' => 'Not WP', 'base_url' => 'https://notwp.example.com']);
-		$this->assertSame(SiteMetrics::STATUS_UNREACHABLE, $nonWp->status);
-		$this->assertSame(0, WordPressClient::parseDirectorySizesPayload((string) json_encode([
+		expect($nonWp->status)->toBe(SiteMetrics::STATUS_UNREACHABLE);
+		expect(WordPressClient::parseDirectorySizesPayload((string) json_encode([
 			'a' => ['raw' => PHP_INT_MAX],
 			'b' => ['raw' => 10],
-		])));
+		])))->toBe(0);
 
 		// DoctorChecks classifies critical cron lag even when overdue job count is 0.
 		$db   = new MemoryDbAdapter();
@@ -475,7 +471,7 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 			'tlsExpiryDays'        => 60,
 		], $settings));
 		$lagChecks = DoctorChecks::buildChecks(static fn (): SecretVault => new SecretVault($db, ''), static fn (): SiteRepository => $repo, static fn (): Settings => $settings, 'run');
-		$this->assertSame('fail', $lagChecks[2]['status']);
+		expect($lagChecks[2]['status'])->toBe('fail');
 
 		// SiteRepository::replicateSitesToRemote() rolls back remote DB on mid-replication write failure.
 		$repo->upsertSite(['slug' => 'rep-a', 'name' => 'A', 'base_url' => 'https://a.example.com', 'username' => 'u', 'poller_id' => 2]);
@@ -508,22 +504,22 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 			$repo->replicateSitesToRemote($flakyRemote, 2);
 			$this->fail('Expected replication failure to throw');
 		} catch (\RuntimeException $err) {
-			$this->assertSame(3, $flakyRemote->writes);
-			$this->assertStringContainsString('rep-b', $err->getMessage());
+			expect($flakyRemote->writes)->toBe(3);
+			expect($err->getMessage())->toContain('rep-b');
 		}
 
-		$this->assertSame($beforeRemoteInventory, $remoteRepo->listSites(2, false));
+		expect($remoteRepo->listSites(2, false))->toBe($beforeRemoteInventory);
 
 		// SecretVault::listSecretSlugs() returns stored slug map without decrypting.
 		$keyFile = tempnam(sys_get_temp_dir(), 'wpslugs_');
-		$this->assertIsString($keyFile);
+		expect($keyFile)->toBeString();
 		file_put_contents($keyFile, bin2hex(random_bytes(32)));
 		chmod($keyFile, 0600);
 
 		try {
 			$vault = new SecretVault($db, $keyFile);
-			$this->assertTrue($vault->store('rep-a', 'AbCd 1234 EfGh 5678 IjKl 9012'));
-			$this->assertSame(['rep-a' => true], $vault->listSecretSlugs());
+			expect($vault->store('rep-a', 'AbCd 1234 EfGh 5678 IjKl 9012'))->toBeTrue();
+			expect($vault->listSecretSlugs())->toBe(['rep-a' => true]);
 		} finally {
 			@unlink($keyFile);
 		}
@@ -538,7 +534,7 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 			'timeout_connect' => 12,
 		]);
 		$badMergedPlan = CascProvider::computePlan(['wordpress_tls_crit_days' => 60], new Settings(tlsWarnDays: 30, tlsCritDays: 7), $repo);
-		$this->assertSame('error', $badMergedPlan[0]['operation']);
+		expect($badMergedPlan[0]['operation'])->toBe('error');
 
 		$partialDesired = [
 			'sites' => [
@@ -554,19 +550,19 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 		$partialPlan = CascProvider::computePlan($partialDesired, $settings, $repo);
 		$partialHash = YamlXmlCodec::planHash($partialDesired, $partialPlan);
 		$applied     = CascProvider::applyPlan($partialDesired, $partialHash, $settings, static fn (Settings $next): bool => true, $repo);
-		$this->assertTrue($applied['ok']);
+		expect($applied['ok'])->toBeTrue();
 		$reloaded = $repo->findSite('custom-wp');
-		$this->assertNotNull($reloaded);
-		$this->assertFalse($reloaded['enabled']);
-		$this->assertSame(12, $reloaded['timeout_connect']);
+		expect($reloaded)->not->toBeNull();
+		expect($reloaded['enabled'])->toBeFalse();
+		expect($reloaded['timeout_connect'])->toBe(12);
 
 		// Re-applying an unchanged site plan writes 0 sites (does not churn updated_at).
 		$noopPlan    = CascProvider::computePlan($partialDesired, $settings, $repo);
-		$this->assertSame([], $noopPlan);
+		expect($noopPlan)->toBe([]);
 		$noopHash    = YamlXmlCodec::planHash($partialDesired, $noopPlan);
 		$noopApplied = CascProvider::applyPlan($partialDesired, $noopHash, $settings, static fn (Settings $next): bool => true, $repo);
-		$this->assertTrue($noopApplied['ok']);
-		$this->assertSame(0, $noopApplied['sitesApplied']);
+		expect($noopApplied['ok'])->toBeTrue();
+		expect($noopApplied['sitesApplied'])->toBe(0);
 
 		// themes_inactive persists through SiteRepository::saveSnapshot() and SiteMetrics::fromDbRow().
 		$repo->saveSnapshot(SiteMetrics::fromObservation([
@@ -581,8 +577,8 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 			'tlsExpiryDays'  => 60,
 		], $settings));
 		$snapWithThemes = $repo->findSnapshot('custom-wp');
-		$this->assertNotNull($snapWithThemes);
-		$this->assertSame(3, $snapWithThemes->themesInactive);
+		expect($snapWithThemes)->not->toBeNull();
+		expect($snapWithThemes->themesInactive)->toBe(3);
 
 		// FleetAnalyzer tracks untruncated cron-stall counts and critical severity beyond the 50-item detail cap.
 		$manySnapshots = [];
@@ -602,11 +598,11 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 		}
 
 		$manyAnalysis = (new FleetAnalyzer($settings))->analyze($manySnapshots);
-		$this->assertCount(50, $manyAnalysis['cronStalls']);
-		$this->assertSame(55, $manyAnalysis['counts']['cron_stall_sites']);
-		$this->assertSame(1, $manyAnalysis['counts']['cron_stall_crit_sites']);
+		expect($manyAnalysis['cronStalls'])->toHaveCount(50);
+		expect($manyAnalysis['counts']['cron_stall_sites'])->toBe(55);
+		expect($manyAnalysis['counts']['cron_stall_crit_sites'])->toBe(1);
 		$opHtml = \Somethingwithproof\WordPress\Ui\PagesRenderer::renderOperatorConsole('', [], $manyAnalysis, null, [], []);
-		$this->assertStringContainsString('Cron stall sites: 55', $opHtml);
+		expect($opHtml)->toContain('Cron stall sites: 55');
 
 		// YamlXmlCodec rejects inconsistent settings indentation, wrong XML root, and out-of-range XML integers.
 		foreach ([
@@ -634,10 +630,9 @@ final class EdgeCasesAndCoverageTest extends TestCase {
 			}, new OutboundGuard(), $settings->userAgent), new AdaptivePollerSizer(), $settings)
 		);
 		$badPlanCli = $cli->run(['plan', '--format=json'], "settings:\n  wordpress_tls_crit_days: 60\n");
-		$this->assertSame(1, $badPlanCli['exitCode']);
-		$this->assertStringNotContainsString('planHash', $badPlanCli['stdout']);
-		$this->assertSame(2, $cli->run(['health', '--poller=0'])['exitCode']);
-		$this->assertSame(2, $cli->run(['health', '--poller=bogus'])['exitCode']);
-		$this->assertSame(1, $cli->run(['plan', '--file', '--format=json'])['exitCode']);
-	}
-}
+		expect($badPlanCli['exitCode'])->toBe(1);
+		expect($badPlanCli['stdout'])->not->toContain('planHash');
+		expect($cli->run(['health', '--poller=0'])['exitCode'])->toBe(2);
+		expect($cli->run(['health', '--poller=bogus'])['exitCode'])->toBe(2);
+		expect($cli->run(['plan', '--file', '--format=json'])['exitCode'])->toBe(1);
+	});
