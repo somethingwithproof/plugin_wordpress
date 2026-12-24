@@ -21,7 +21,6 @@ declare(strict_types=1);
 
 namespace Somethingwithproof\WordPress\Tests\Unit;
 
-use PHPUnit\Framework\TestCase;
 use Somethingwithproof\WordPress\Cli\CliRunner;
 use Somethingwithproof\WordPress\Client\HttpResponse;
 use Somethingwithproof\WordPress\Client\HttpTransport;
@@ -45,8 +44,52 @@ use Somethingwithproof\WordPress\Settings;
 use Somethingwithproof\WordPress\Ui\CsrfGuard;
 use Somethingwithproof\WordPress\Ui\PagesRenderer;
 
-final class ConfigCliUiAndIntegrationsTest extends TestCase {
-	public function testYamlXmlRoundTripValidationAndCliPlanApplyFlow(): void {
+function wm_test_config_cli_ui_and_integrations_test_assertSchemaClosedAndBounded(array $schema, string $path) {
+		$allowedTypes = ['string', 'integer', 'number', 'boolean', 'array', 'object', 'null'];
+		$rawType      = $schema['type'] ?? null;
+
+		if (is_string($rawType)) {
+			expect($allowedTypes)->toContain($rawType);
+			$type = $rawType;
+		} elseif (is_array($rawType) && $rawType !== [] && array_is_list($rawType)) {
+			foreach ($rawType as $t) {
+				expect($t)->toBeString();
+				expect($allowedTypes)->toContain($t);
+			}
+
+			$type = $rawType[0];
+		} else {
+			test()->fail($path . ' must declare a valid JSON Schema type string or non-empty list of type strings.');
+		}
+
+		if ($type === 'object') {
+			expect($schema)->toHaveKey('properties');
+			expect($schema['additionalProperties'] ?? null)->toBeFalse();
+			$props = is_array($schema['properties']) ? $schema['properties'] : (array) $schema['properties'];
+
+			foreach ((array) ($schema['required'] ?? []) as $req) {
+				expect($props)->toHaveKey((string) $req);
+			}
+
+			foreach ($props as $k => $prop) {
+				if (is_array($prop)) {
+					wm_test_config_cli_ui_and_integrations_test_assertSchemaClosedAndBounded($prop, $path . '.' . $k);
+				}
+			}
+		}
+
+		if ($type === 'array') {
+			expect($schema)->toHaveKey('items');
+			expect($schema['items'])->toBeArray();
+			expect($schema)->toHaveKey('maxItems');
+			expect($schema['maxItems'])->toBeInt();
+			expect($schema['maxItems'])->toBeGreaterThanOrEqual(0);
+
+			wm_test_config_cli_ui_and_integrations_test_assertSchemaClosedAndBounded($schema['items'], $path . '[]');
+		}
+	}
+
+it('yaml xml round trip validation and cli plan apply flow', function () {
 		$db       = new MemoryDbAdapter();
 		$repo     = new SiteRepository($db);
 		$settings = new Settings(pollInterval: 300, defaultApdexTMs: 500);
@@ -82,48 +125,48 @@ final class ConfigCliUiAndIntegrationsTest extends TestCase {
 		);
 
 		$yamlOut = $runner->run(['export', '--format=yaml']);
-		$this->assertSame(0, $yamlOut['exitCode']);
-		$this->assertStringContainsString('vault:wordpress:docs-wp', $yamlOut['stdout']);
+		expect($yamlOut['exitCode'])->toBe(0);
+		expect($yamlOut['stdout'])->toContain('vault:wordpress:docs-wp');
 
 		$xmlOut = $runner->run(['export', '--format=xml']);
-		$this->assertSame(0, $xmlOut['exitCode']);
-		$this->assertStringContainsString('<wordpressFleetConfig', $xmlOut['stdout']);
-		$this->assertSame(0, $runner->run(['validate'], $xmlOut['stdout'])['exitCode']);
+		expect($xmlOut['exitCode'])->toBe(0);
+		expect($xmlOut['stdout'])->toContain('<wordpressFleetConfig');
+		expect($runner->run(['validate'], $xmlOut['stdout'])['exitCode'])->toBe(0);
 
 		// Modify exported YAML to change poll interval and add a second site.
 		$desiredYaml = str_replace('wordpress_poll_interval: 300', 'wordpress_poll_interval: 600', $yamlOut['stdout']);
 		$planRes     = $runner->run(['plan', '--format=json'], $desiredYaml);
-		$this->assertSame(0, $planRes['exitCode']);
+		expect($planRes['exitCode'])->toBe(0);
 		$planData = json_decode($planRes['stdout'], true, 512, JSON_THROW_ON_ERROR);
-		$this->assertSame(1, $planData['changes']);
+		expect($planData['changes'])->toBe(1);
 		$planHash = (string) $planData['planHash'];
 
 		// Refuses apply without --confirm or with wrong hash.
-		$this->assertSame(2, $runner->run(['apply'], $desiredYaml)['exitCode']);
-		$this->assertSame(1, $runner->run(['apply', '--confirm=deadbeef'], $desiredYaml)['exitCode']);
+		expect($runner->run(['apply'], $desiredYaml)['exitCode'])->toBe(2);
+		expect($runner->run(['apply', '--confirm=deadbeef'], $desiredYaml)['exitCode'])->toBe(1);
 
 		// Succeeds with exact PLAN_HASH.
 		$applyRes = $runner->run(['apply', '--confirm=' . $planHash], $desiredYaml);
-		$this->assertSame(0, $applyRes['exitCode']);
-		$this->assertSame(600, $saved->pollInterval);
+		expect($applyRes['exitCode'])->toBe(0);
+		expect($saved->pollInterval)->toBe(600);
 
 		// Health and probe CLI subcommands.
 		$probeRes = $runner->run(['probe', '--site=docs-wp', '--persist=1', '--format=text']);
-		$this->assertSame(0, $probeRes['exitCode']);
-		$this->assertStringContainsString('site=docs-wp', $probeRes['stdout']);
+		expect($probeRes['exitCode'])->toBe(0);
+		expect($probeRes['stdout'])->toContain('site=docs-wp');
 
 		$healthText = $runner->run(['health', '--format=text']);
-		$this->assertSame(0, $healthText['exitCode']);
-		$this->assertStringContainsString('sites_total=1', $healthText['stdout']);
+		expect($healthText['exitCode'])->toBe(0);
+		expect($healthText['stdout'])->toContain('sites_total=1');
 
 		$healthJson = $runner->run(['health', '--format=json']);
-		$this->assertSame(0, $healthJson['exitCode']);
-		$this->assertSame(0, $runner->run(['help'])['exitCode']);
-		$this->assertSame(2, $runner->run(['unknown-cmd'])['exitCode']);
-		$this->assertSame(2, $runner->run(['export', '--format=csv'])['exitCode']);
-	}
+		expect($healthJson['exitCode'])->toBe(0);
+		expect($runner->run(['help'])['exitCode'])->toBe(0);
+		expect($runner->run(['unknown-cmd'])['exitCode'])->toBe(2);
+		expect($runner->run(['export', '--format=csv'])['exitCode'])->toBe(2);
+	});
 
-	public function testConfigSchemaValidationBoundaries(): void {
+it('config schema validation boundaries', function () {
 		$errors = ConfigSchema::validate([
 			'wordpress_poll_interval'       => 5,
 			'wordpress_vault_key_file'      => '/etc/../passwd',
@@ -135,10 +178,10 @@ final class ConfigCliUiAndIntegrationsTest extends TestCase {
 			'unknown_field'                 => 'x',
 		]);
 
-		$this->assertCount(6, $errors);
-	}
+		expect($errors)->toHaveCount(6);
+	});
 
-	public function testIntegrationsContractsAndPagesRendererEscaping(): void {
+it('integrations contracts and pages renderer escaping', function () {
 		$db       = new MemoryDbAdapter();
 		$repo     = new SiteRepository($db);
 		$settings = new Settings();
@@ -171,33 +214,33 @@ final class ConfigCliUiAndIntegrationsTest extends TestCase {
 		$opHtml   = PagesRenderer::renderOperatorConsole($csrf, $repo->listSites(), $analysis, $snap, ['OK'], ['Warn']);
 		$admHtml  = PagesRenderer::renderAdminConsole($csrf, $repo->listSites(), ['xss-site' => false], $vault->healthStatus(), $settings, [], []);
 
-		$this->assertStringNotContainsString('<script>', $admHtml);
-		$this->assertStringContainsString('&lt;script&gt;', $admHtml);
-		$this->assertStringContainsString('WordPress Fleet TTFB p95 Latency', $viewHtml);
-		$this->assertStringContainsString('dry_run_probe', $opHtml);
+		expect($admHtml)->not->toContain('<script>');
+		expect($admHtml)->toContain('&lt;script&gt;');
+		expect($viewHtml)->toContain('WordPress Fleet TTFB p95 Latency');
+		expect($opHtml)->toContain('dry_run_probe');
 
 		// Canonical Doctor list & run contracts.
 		$listChecks = DoctorChecks::buildChecks(static fn (): SecretVault => $vault, static fn (): SiteRepository => $repo, static fn (): Settings => $settings, 'list');
-		$this->assertCount(4, $listChecks);
-		$this->assertSame('wordpress.vault_keyfile', $listChecks[0]['id']);
-		$this->assertSame('info', $listChecks[0]['status']);
+		expect($listChecks)->toHaveCount(4);
+		expect($listChecks[0]['id'])->toBe('wordpress.vault_keyfile');
+		expect($listChecks[0]['status'])->toBe('info');
 
 		$runChecks = DoctorChecks::buildChecks(static fn (): SecretVault => $vault, static fn (): SiteRepository => $repo, static fn (): Settings => $settings, 'run');
-		$this->assertSame('warn', $runChecks[0]['status']);
+		expect($runChecks[0]['status'])->toBe('warn');
 
 		$debug = DoctorChecks::buildDebugInfo(static fn (): SecretVault => $vault, static fn (): SiteRepository => $repo, static fn (): Settings => $settings);
-		$this->assertSame('wordpress.overview', $debug[0]['id']);
-		$this->assertArrayHasKey('vault_keyfile', $debug[0]['fields']);
+		expect($debug[0]['id'])->toBe('wordpress.overview');
+		expect($debug[0]['fields'])->toHaveKey('vault_keyfile');
 
 		// Canonical Schema safety check: Cacti 1.2.31 interpolates table/column comments unescaped.
 		foreach (Schema::tables() as $tableName => $def) {
 			if (isset($def['comment']) && is_string($def['comment'])) {
-				$this->assertStringNotContainsString("'", $def['comment'], $tableName . ' comment must not contain single quotes');
+				expect($def['comment'])->not->toContain("'");
 			}
 
 			foreach ((array) ($def['columns'] ?? []) as $col) {
 				if (is_array($col) && isset($col['comment']) && is_string($col['comment'])) {
-					$this->assertStringNotContainsString("'", $col['comment'], $tableName . ' column comment must not contain single quotes');
+					expect($col['comment'])->not->toContain("'");
 				}
 			}
 		}
@@ -221,9 +264,9 @@ final class ConfigCliUiAndIntegrationsTest extends TestCase {
 			}
 		};
 		McpAbilities::register($reg, static fn (): SiteRepository => $repo, static fn (): Settings => $settings, static fn (int $u): bool => true);
-		$this->assertSame(['wordpress-list-sites', 'wordpress-get-health', 'wordpress-get-drift'], array_keys($abilities));
-		$this->assertSame('category:monitoring:Monitoring', $events[0] ?? null);
-		$this->assertSame('ability:wordpress-list-sites', $events[1] ?? null);
+		expect(array_keys($abilities))->toBe(['wordpress-list-sites', 'wordpress-get-health', 'wordpress-get-drift']);
+		expect($events[0] ?? null)->toBe('category:monitoring:Monitoring');
+		expect($events[1] ?? null)->toBe('ability:wordpress-list-sites');
 
 		// Duplicate category LogicException must not abort ability registration.
 		$dupBag = [];
@@ -239,27 +282,27 @@ final class ConfigCliUiAndIntegrationsTest extends TestCase {
 			}
 		};
 		McpAbilities::register($dupReg, static fn (): SiteRepository => $repo, static fn (): Settings => $settings, static fn (int $u): bool => true);
-		$this->assertCount(3, $dupBag);
+		expect($dupBag)->toHaveCount(3);
 
 		foreach ($abilities as $id => $def) {
-			$this->assertSchemaClosedAndBounded($def['input_schema'], $id . '.input_schema');
-			$this->assertSchemaClosedAndBounded($def['output_schema'], $id . '.output_schema');
+			wm_test_config_cli_ui_and_integrations_test_assertSchemaClosedAndBounded($def['input_schema'], $id . '.input_schema');
+			wm_test_config_cli_ui_and_integrations_test_assertSchemaClosedAndBounded($def['output_schema'], $id . '.output_schema');
 		}
 
 		$healthOut = ($abilities['wordpress-get-health']['execute'])(1, new \stdClass());
-		$this->assertSame(1, $healthOut['counts']['sites_total']);
+		expect($healthOut['counts']['sites_total'])->toBe(1);
 		$driftOut = ($abilities['wordpress-get-drift']['execute'])(1, new \stdClass());
-		$this->assertCount(1, $driftOut['sites']);
-		$this->assertSame([['version' => '6.6.0', 'count' => 1]], $driftOut['summary']['wpVersionCounts']);
+		expect($driftOut['sites'])->toHaveCount(1);
+		expect($driftOut['summary']['wpVersionCounts'])->toBe([['version' => '6.6.0', 'count' => 1]]);
 
 		// Canonical API resource contract.
 		$resources = ApiResources::build(static fn (): SiteRepository => $repo, static fn (): Settings => $settings);
-		$this->assertSame('wordpressSites', $resources[0]['collection']);
-		$this->assertSame('wordpress_view.php', $resources[0]['realm_read']);
-		$this->assertNotNull(($resources[0]['handlers']['get'])('xss-site'));
-		$this->assertNull(($resources[0]['handlers']['get'])('missing'));
-		$this->assertArrayHasKey('counts', ($resources[1]['handlers']['get'])('fleet'));
-		$this->assertSame('xss-site', ($resources[1]['handlers']['get'])('xss-site')['slug']);
+		expect($resources[0]['collection'])->toBe('wordpressSites');
+		expect($resources[0]['realm_read'])->toBe('wordpress_view.php');
+		expect(($resources[0]['handlers']['get'])('xss-site'))->not->toBeNull();
+		expect(($resources[0]['handlers']['get'])('missing'))->toBeNull();
+		expect(($resources[1]['handlers']['get'])('fleet'))->toHaveKey('counts');
+		expect(($resources[1]['handlers']['get'])('xss-site')['slug'])->toBe('xss-site');
 
 		// Canonical CasC 1-arg registration.
 		$cascBag = [];
@@ -271,60 +314,7 @@ final class ConfigCliUiAndIntegrationsTest extends TestCase {
 				$this->bag[] = $desc;
 			}
 		};
-		$this->assertTrue(CascProvider::register($cascReg, static fn (): Settings => $settings, static fn (Settings $s): bool => true, static fn (): SiteRepository => $repo));
-		$this->assertCount(1, $cascBag);
-		$this->assertSame('wordpress', $cascBag[0]['slug']);
-	}
-
-	/**
-	 * Recursively verify every JSON schema object is closed and every array declares items and maxItems.
-	 *
-	 * @param array<string, mixed> $schema Schema node.
-	 * @param string $path Context path for failure messages.
-	 * @return void
-	 */
-	private function assertSchemaClosedAndBounded(array $schema, string $path): void {
-		$allowedTypes = ['string', 'integer', 'number', 'boolean', 'array', 'object', 'null'];
-		$rawType      = $schema['type'] ?? null;
-
-		if (is_string($rawType)) {
-			$this->assertContains($rawType, $allowedTypes, $path . ' has unsupported JSON Schema type: ' . $rawType);
-			$type = $rawType;
-		} elseif (is_array($rawType) && $rawType !== [] && array_is_list($rawType)) {
-			foreach ($rawType as $t) {
-				$this->assertIsString($t, $path . ' type union entry must be string');
-				$this->assertContains($t, $allowedTypes, $path . ' has unsupported JSON Schema union type: ' . $t);
-			}
-
-			$type = $rawType[0];
-		} else {
-			$this->fail($path . ' must declare a valid JSON Schema type string or non-empty list of type strings.');
-		}
-
-		if ($type === 'object') {
-			$this->assertArrayHasKey('properties', $schema, $path . ' missing properties');
-			$this->assertFalse($schema['additionalProperties'] ?? null, $path . ' must set additionalProperties=false');
-			$props = is_array($schema['properties']) ? $schema['properties'] : (array) $schema['properties'];
-
-			foreach ((array) ($schema['required'] ?? []) as $req) {
-				$this->assertArrayHasKey((string) $req, $props, $path . ' required field missing from properties: ' . (string) $req);
-			}
-
-			foreach ($props as $k => $prop) {
-				if (is_array($prop)) {
-					$this->assertSchemaClosedAndBounded($prop, $path . '.' . $k);
-				}
-			}
-		}
-
-		if ($type === 'array') {
-			$this->assertArrayHasKey('items', $schema, $path . ' missing items');
-			$this->assertIsArray($schema['items'], $path . ' items must be an array schema');
-			$this->assertArrayHasKey('maxItems', $schema, $path . ' missing maxItems');
-			$this->assertIsInt($schema['maxItems'], $path . ' maxItems must be int');
-			$this->assertGreaterThanOrEqual(0, $schema['maxItems'], $path . ' maxItems must be nonnegative');
-
-			$this->assertSchemaClosedAndBounded($schema['items'], $path . '[]');
-		}
-	}
-}
+		expect(CascProvider::register($cascReg, static fn (): Settings => $settings, static fn (Settings $s): bool => true, static fn (): SiteRepository => $repo))->toBeTrue();
+		expect($cascBag)->toHaveCount(1);
+		expect($cascBag[0]['slug'])->toBe('wordpress');
+	});

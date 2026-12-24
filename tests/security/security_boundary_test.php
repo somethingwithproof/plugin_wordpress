@@ -21,7 +21,6 @@ declare(strict_types=1);
 
 namespace Somethingwithproof\WordPress\Tests\Security;
 
-use PHPUnit\Framework\TestCase;
 use Somethingwithproof\WordPress\Config\ConfigSchema;
 use Somethingwithproof\WordPress\Config\YamlXmlCodec;
 use Somethingwithproof\WordPress\Db\MemoryDbAdapter;
@@ -37,22 +36,19 @@ use Somethingwithproof\WordPress\Security\SecurityException;
 use Somethingwithproof\WordPress\Settings;
 use Somethingwithproof\WordPress\Ui\CsrfGuard;
 
-final class SecurityBoundaryTest extends TestCase {
-	private string $keyFile = '';
-
-	protected function setUp(): void {
+beforeEach(function () {
 		$this->keyFile = tempnam(sys_get_temp_dir(), 'wpvault_');
 		file_put_contents($this->keyFile, bin2hex(random_bytes(32)));
 		chmod($this->keyFile, 0600);
-	}
+	});
 
-	protected function tearDown(): void {
+afterEach(function () {
 		if ($this->keyFile !== '' && is_file($this->keyFile)) {
 			@unlink($this->keyFile);
 		}
-	}
+	});
 
-	public function testOutboundGuardBlocksNonHttpsEmbeddedCredsRedirectsAndSsrfIps(): void {
+it('outbound guard blocks non https embedded creds redirects and ssrf ips', function () {
 		$guard = new OutboundGuard(
 			[],
 			[],
@@ -74,7 +70,7 @@ final class SecurityBoundaryTest extends TestCase {
 		);
 
 		$valid = $guard->validateUrl('https://public.example.com/wp-json/');
-		$this->assertSame('93.184.216.34', $valid['pinnedIp']);
+		expect($valid['pinnedIp'])->toBe('93.184.216.34');
 
 		foreach ([
 			'http://public.example.com/wp-json/',
@@ -144,14 +140,15 @@ final class SecurityBoundaryTest extends TestCase {
 
 		// Opted-in site WITH matching allowlist succeeds.
 		$corpOk = $corpGuard->validateUrl('https://blog.corp.local/wp-json/', true);
-		$this->assertSame('10.20.30.40', $corpOk['pinnedIp']);
+		expect($corpOk['pinnedIp'])->toBe('10.20.30.40');
 
 		// Cloud metadata is unconditionally blocked even when opted-in and host-allowlisted.
-		$this->expectException(SecurityException::class);
-		$corpGuard->validateUrl('https://meta.corp.local/wp-json/', true);
-	}
+		expect(static function () use ($corpGuard): void {
+			$corpGuard->validateUrl('https://meta.corp.local/wp-json/', true);
+		})->toThrow(SecurityException::class);
+	});
 
-	public function testOutboundGuardEnforcesZeroRedirectsAndTwoMiBCap(): void {
+it('outbound guard enforces zero redirects and two mi bcap', function () {
 		$guard = new OutboundGuard();
 		$guard->assertResponseAllowed(200, 1024);
 		$guard->assertResponseAllowed(200, OutboundGuard::HARD_MAX_RESPONSE_BYTES);
@@ -160,35 +157,36 @@ final class SecurityBoundaryTest extends TestCase {
 			$guard->assertResponseAllowed(302, 128);
 			$this->fail('Expected redirect to be rejected');
 		} catch (SecurityException $e) {
-			$this->assertStringContainsString('redirects', strtolower($e->getMessage()));
+			expect(strtolower($e->getMessage()))->toContain('redirects');
 		}
 
-		$this->expectException(SecurityException::class);
-		$guard->assertResponseAllowed(200, OutboundGuard::HARD_MAX_RESPONSE_BYTES + 1);
-	}
+		expect(static function () use ($guard): void {
+			$guard->assertResponseAllowed(200, OutboundGuard::HARD_MAX_RESPONSE_BYTES + 1);
+		})->toThrow(SecurityException::class);
+	});
 
-	public function testSecretVaultAes256GcmTamperAadAndPermissionBoundaries(): void {
+it('secret vault aes256 gcm tamper aad and permission boundaries', function () {
 		$db     = new MemoryDbAdapter();
 		$vault  = new SecretVault($db, $this->keyFile);
 		$secret = 'abcd 1234 efgh 5678 ijkl 9012';
 
 		$envelope = $vault->encrypt('prod-blog', $secret);
-		$this->assertStringStartsWith('v1:', $envelope);
-		$this->assertStringNotContainsString($secret, $envelope);
-		$this->assertSame($secret, $vault->decrypt('prod-blog', $envelope));
+		expect($envelope)->toStartWith('v1:');
+		expect($envelope)->not->toContain($secret);
+		expect($vault->decrypt('prod-blog', $envelope))->toBe($secret);
 
 		// AAD site binding prevents cross-site ciphertext transplant.
 		try {
 			$vault->decrypt('other-site', $envelope);
 			$this->fail('Expected AAD mismatch failure');
 		} catch (SecurityException $e) {
-			$this->assertStringContainsString('authentication tag', strtolower($e->getMessage()));
+			expect(strtolower($e->getMessage()))->toContain('authentication tag');
 		}
 
 		// Tampered ciphertext is rejected.
 		$parts    = explode(':', $envelope);
 		$rawCt    = base64_decode($parts[3], true);
-		$this->assertIsString($rawCt);
+		expect($rawCt)->toBeString();
 		$tampered = $parts[0] . ':' . $parts[1] . ':' . $parts[2] . ':' . base64_encode($rawCt ^ str_repeat("\x01", strlen($rawCt)));
 
 		try {
@@ -199,32 +197,32 @@ final class SecurityBoundaryTest extends TestCase {
 		}
 
 		// World-readable keyfile is rejected when strict permissions are enabled, including on an already-warmed vault.
-		$this->assertTrue(chmod($this->keyFile, 0644));
+		expect(chmod($this->keyFile, 0644))->toBeTrue();
 		clearstatcache(true, $this->keyFile);
-		$this->assertSame(0o644, fileperms($this->keyFile) & 0o777);
+		expect(fileperms($this->keyFile) & 0o777)->toBe(0o644);
 		$liveHealth = $vault->healthStatus();
-		$this->assertFalse($liveHealth['permissionsOk']);
+		expect($liveHealth['permissionsOk'])->toBeFalse();
 		$strictVault = new SecretVault($db, $this->keyFile, true);
 		$health      = $strictVault->healthStatus();
-		$this->assertFalse($health['permissionsOk']);
-		$this->assertTrue(chmod($this->keyFile, 0600));
+		expect($health['permissionsOk'])->toBeFalse();
+		expect(chmod($this->keyFile, 0600))->toBeTrue();
 		clearstatcache(true, $this->keyFile);
 
 		// A 32-byte keyfile beginning with the reserved base64: marker must be decoded as base64, not raw bytes.
 		$badB64File = tempnam(sys_get_temp_dir(), 'wpbadb64_');
-		$this->assertIsString($badB64File);
+		expect($badB64File)->toBeString();
 
 		try {
 			file_put_contents($badB64File, 'base64:not-valid-32-byte-secret!');
 			chmod($badB64File, 0600);
 			$badB64Vault = new SecretVault($db, $badB64File, true);
-			$this->assertFalse($badB64Vault->healthStatus()['permissionsOk']);
+			expect($badB64Vault->healthStatus()['permissionsOk'])->toBeFalse();
 		} finally {
 			@unlink($badB64File);
 		}
-	}
+	});
 
-	public function testZeroSecretLeakageAcrossCascDoctorMcpApiLogsAndReplication(): void {
+it('zero secret leakage across casc doctor mcp api logs and replication', function () {
 		$primaryDb = new MemoryDbAdapter();
 		$remoteDb  = new MemoryDbAdapter();
 		$repo      = new SiteRepository($primaryDb);
@@ -239,13 +237,13 @@ final class SecurityBoundaryTest extends TestCase {
 			'username'  => 'cacti-readonly',
 			'poller_id' => 2,
 		]);
-		$this->assertTrue($vault->store('flagship-wp', $appPass));
+		expect($vault->store('flagship-wp', $appPass))->toBeTrue();
 
 		// Remote collector replication copies site rows only, NEVER secrets.
 		$replicated = $repo->replicateSitesToRemote($remoteDb, 2);
-		$this->assertSame(1, $replicated);
-		$this->assertSame(1, (int) $remoteDb->fetchCell('SELECT COUNT(*) FROM plugin_wordpress_sites'));
-		$this->assertSame(0, (int) $remoteDb->fetchCell('SELECT COUNT(*) FROM plugin_wordpress_secrets'));
+		expect($replicated)->toBe(1);
+		expect((int) $remoteDb->fetchCell('SELECT COUNT(*) FROM plugin_wordpress_sites'))->toBe(1);
+		expect((int) $remoteDb->fetchCell('SELECT COUNT(*) FROM plugin_wordpress_secrets'))->toBe(0);
 
 		// CasC export, Doctor debug info, MCP abilities, and API resources must never expose secret or keyfile path.
 		$cascDesc   = CascProvider::descriptor(static fn (): Settings => $settings, static fn (Settings $s): bool => true, static fn (): SiteRepository => $repo);
@@ -268,34 +266,34 @@ final class SecurityBoundaryTest extends TestCase {
 		$apiSites = ($apiRes[0]['handlers']['list'])();
 
 		$serialized = json_encode([$cascExport, $doctorInfo, $mcpList, $apiSites], JSON_THROW_ON_ERROR);
-		$this->assertStringNotContainsString($appPass, $serialized);
-		$this->assertStringContainsString('vault:wordpress:flagship-wp', $serialized);
-		$this->assertStringNotContainsString($this->keyFile, json_encode($doctorInfo, JSON_THROW_ON_ERROR));
-		$this->assertArrayNotHasKey('wordpress_vault_key_file', $cascExport);
+		expect($serialized)->not->toContain($appPass);
+		expect($serialized)->toContain('vault:wordpress:flagship-wp');
+		expect(json_encode($doctorInfo, JSON_THROW_ON_ERROR))->not->toContain($this->keyFile);
+		expect($cascExport)->not->toHaveKey('wordpress_vault_key_file');
 
 		// Log sanitizer scrubs Basic/Bearer Auth headers, spaced and contiguous 24-char Application Passwords, and known secrets.
 		$contiguousPass = 'Zx9QLm2PRr4TWw8KVv1NBb6M';
 		$sanitized      = Log::sanitize("Authorization: Basic dXNlcjpwYXNz\nAuthorization: Bearer tok123\nFailed with token {$appPass} and {$contiguousPass}");
-		$this->assertStringNotContainsString('dXNlcjpwYXNz', $sanitized);
-		$this->assertStringNotContainsString('tok123', $sanitized);
-		$this->assertStringNotContainsString($appPass, $sanitized);
-		$this->assertStringNotContainsString($contiguousPass, $sanitized);
-		$this->assertStringContainsString('[REDACTED]', $sanitized);
-		$this->assertStringContainsString('[REDACTED_APP_PASSWORD]', $sanitized);
+		expect($sanitized)->not->toContain('dXNlcjpwYXNz');
+		expect($sanitized)->not->toContain('tok123');
+		expect($sanitized)->not->toContain($appPass);
+		expect($sanitized)->not->toContain($contiguousPass);
+		expect($sanitized)->toContain('[REDACTED]');
+		expect($sanitized)->toContain('[REDACTED_APP_PASSWORD]');
 
 		$knownSanitized = Log::sanitize('Leaked custompass1234', ['custompass1234']);
-		$this->assertStringNotContainsString('custompass1234', $knownSanitized);
+		expect($knownSanitized)->not->toContain('custompass1234');
 
 		// Known secret containing tabs/newlines must be redacted BEFORE whitespace normalization.
 		$tabSecret      = "Zx9Q \tLm2P Rr4T Ww8K Vv1N Bb6M";
 		$tabSanitized   = Log::sanitize('Auth failed for ' . $tabSecret, [$tabSecret]);
-		$this->assertStringNotContainsString('Zx9Q', $tabSanitized);
-		$this->assertStringNotContainsString('Lm2P', $tabSanitized);
+		expect($tabSanitized)->not->toContain('Zx9Q');
+		expect($tabSanitized)->not->toContain('Lm2P');
 
 		// Alibaba metadata endpoint 100.100.100.200 is unconditionally blocked even with CGNAT allowlist + private opt-in.
 		$cgnatGuard = new OutboundGuard(allowlistCidrs: ['100.64.0.0/10'], dnsResolver: static fn (string $h): array => ['100.100.100.200']);
-		$this->assertTrue($cgnatGuard->isAlwaysBlockedMetadataIp('100.100.100.200'));
-		$this->assertTrue($cgnatGuard->isAlwaysBlockedMetadataIp('::ffff:100.100.100.200'));
+		expect($cgnatGuard->isAlwaysBlockedMetadataIp('100.100.100.200'))->toBeTrue();
+		expect($cgnatGuard->isAlwaysBlockedMetadataIp('::ffff:100.100.100.200'))->toBeTrue();
 
 		try {
 			$cgnatGuard->validateUrl('https://100.100.100.200/latest/meta-data/', true);
@@ -312,21 +310,21 @@ final class SecurityBoundaryTest extends TestCase {
 			'username'     => 'wp',
 			'app_password' => $appPass,
 		]);
-		$this->assertNotEmpty($schemaErrors);
+		expect($schemaErrors)->not->toBeEmpty();
 
-		$this->expectException(\InvalidArgumentException::class);
-		YamlXmlCodec::decode('<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><wordpressFleetConfig/>');
-	}
+		expect(static function (): void {
+			YamlXmlCodec::decode('<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><wordpressFleetConfig/>');
+		})->toThrow(\InvalidArgumentException::class);
+	});
 
-	public function testCsrfGuardVerification(): void {
+it('csrf guard verification', function () {
 		$session = [];
 		$field   = CsrfGuard::hiddenField($session);
 		$token   = CsrfGuard::token($session);
 
-		$this->assertStringContainsString(CsrfGuard::FIELD_NAME, $field);
-		$this->assertTrue(CsrfGuard::verify($session, $token));
-		$this->assertFalse(CsrfGuard::verify($session, ''));
-		$this->assertFalse(CsrfGuard::verify($session, str_repeat('a', 64)));
-		$this->assertFalse(CsrfGuard::verify([], $token));
-	}
-}
+		expect($field)->toContain(CsrfGuard::FIELD_NAME);
+		expect(CsrfGuard::verify($session, $token))->toBeTrue();
+		expect(CsrfGuard::verify($session, ''))->toBeFalse();
+		expect(CsrfGuard::verify($session, str_repeat('a', 64)))->toBeFalse();
+		expect(CsrfGuard::verify([], $token))->toBeFalse();
+	});

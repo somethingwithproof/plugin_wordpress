@@ -21,7 +21,6 @@ declare(strict_types=1);
 
 namespace Somethingwithproof\WordPress\Tests\Unit;
 
-use PHPUnit\Framework\TestCase;
 use Somethingwithproof\WordPress\Client\HttpResponse;
 use Somethingwithproof\WordPress\Client\HttpTransport;
 use Somethingwithproof\WordPress\Client\WordPressClient;
@@ -35,8 +34,7 @@ use Somethingwithproof\WordPress\Security\OutboundGuard;
 use Somethingwithproof\WordPress\Security\SecretVault;
 use Somethingwithproof\WordPress\Settings;
 
-final class FleetAnalyticsAndPollerTest extends TestCase {
-	public function testFleetAnalyzerApdexMadAnomaliesBloatCronTlsAndTholdTemplates(): void {
+it('fleet analyzer apdex mad anomalies bloat cron tls and thold templates', function () {
 		$settings = new Settings();
 		$sites    = [];
 
@@ -94,57 +92,57 @@ final class FleetAnalyticsAndPollerTest extends TestCase {
 
 		$analysis = (new FleetAnalyzer($settings))->analyze($sites);
 
-		$this->assertSame(20, $analysis['counts']['sites_total']);
-		$this->assertSame(18, $analysis['counts']['sites_healthy']);
-		$this->assertSame(1, $analysis['counts']['sites_degraded']);
-		$this->assertSame(1, $analysis['counts']['sites_critical']);
-		$this->assertSame(4, $analysis['counts']['updates_pending']);
-		$this->assertSame(34, $analysis['counts']['cron_overdue_total']);
-		$this->assertSame(2, $analysis['counts']['autoload_bloat_sites']);
-		$this->assertSame(1, $analysis['counts']['autoload_warn_sites']);
-		$this->assertSame(1, $analysis['counts']['autoload_crit_sites']);
-		$this->assertSame(4, $analysis['counts']['tls_min_expiry_days']);
+		expect($analysis['counts']['sites_total'])->toBe(20);
+		expect($analysis['counts']['sites_healthy'])->toBe(18);
+		expect($analysis['counts']['sites_degraded'])->toBe(1);
+		expect($analysis['counts']['sites_critical'])->toBe(1);
+		expect($analysis['counts']['updates_pending'])->toBe(4);
+		expect($analysis['counts']['cron_overdue_total'])->toBe(34);
+		expect($analysis['counts']['autoload_bloat_sites'])->toBe(2);
+		expect($analysis['counts']['autoload_warn_sites'])->toBe(1);
+		expect($analysis['counts']['autoload_crit_sites'])->toBe(1);
+		expect($analysis['counts']['tls_min_expiry_days'])->toBe(4);
 
-		$this->assertGreaterThan(0.85, $analysis['apdex']['score']);
-		$this->assertGreaterThanOrEqual(2, $analysis['latency']['anomalyCount']);
-		$this->assertSame('wp-crit', $analysis['latency']['anomalies'][0]['slug']);
-		$this->assertSame('wp-crit', $analysis['autoloadBloat'][0]['slug']);
-		$this->assertSame('wp-crit', $analysis['tlsExpiring'][0]['slug']);
-		$this->assertSame('6.7.2', $analysis['updateDrift']['latestWpVersion']);
-		$this->assertSame(2, $analysis['updateDrift']['sitesBehindCore']);
+		expect($analysis['apdex']['score'])->toBeGreaterThan(0.85);
+		expect($analysis['latency']['anomalyCount'])->toBeGreaterThanOrEqual(2);
+		expect($analysis['latency']['anomalies'][0]['slug'])->toBe('wp-crit');
+		expect($analysis['autoloadBloat'][0]['slug'])->toBe('wp-crit');
+		expect($analysis['tlsExpiring'][0]['slug'])->toBe('wp-crit');
+		expect($analysis['updateDrift']['latestWpVersion'])->toBe('6.7.2');
+		expect($analysis['updateDrift']['sitesBehindCore'])->toBe(2);
 
 		$templates = FleetAnalyzer::tholdTemplates($settings);
-		$this->assertCount(6, $templates);
-		$this->assertSame('ttfb_p95_ms', $templates[0]['metricField']);
-	}
+		expect($templates)->toHaveCount(6);
+		expect($templates[0]['metricField'])->toBe('ttfb_p95_ms');
+	});
 
-	public function testConfirmedUpdatesRemainVisibleWithPartialInventory(): void {
+it('confirmed updates remain visible with partial inventory', function () {
 		$byCount = SiteMetrics::fromObservation(['pluginsUpdatesPending' => 1]);
 		$byDrift = SiteMetrics::fromObservation(['details' => ['themeDrift' => [['slug' => 'example']]]]);
 		$complete = SiteMetrics::fromObservation(['pluginsUpdatesPending' => 0, 'themesUpdatesPending' => 0]);
-		$this->assertSame(SiteMetrics::STATUS_DEGRADED, $byCount->status);
-		$this->assertSame(SiteMetrics::STATUS_DEGRADED, $byDrift->status);
-		$this->assertSame(SiteMetrics::STATUS_HEALTHY, $complete->status);
+		expect($byCount->status)->toBe(SiteMetrics::STATUS_DEGRADED);
+		expect($byDrift->status)->toBe(SiteMetrics::STATUS_DEGRADED);
+		expect($complete->status)->toBe(SiteMetrics::STATUS_HEALTHY);
 		$fleet = (new FleetAnalyzer())->analyze([$byCount, $byDrift, $complete]);
-		$this->assertSame(2, $fleet['updateDrift']['sitesWithUpdates']);
-		$this->assertNull($fleet['updateDrift']['totalPending']);
-		$this->assertNull($fleet['counts']['updates_pending']);
-	}
+		expect($fleet['updateDrift']['sitesWithUpdates'])->toBe(2);
+		expect($fleet['updateDrift']['totalPending'])->toBeNull();
+		expect($fleet['counts']['updates_pending'])->toBeNull();
+	});
 
-	public function testAdaptivePollerSizerLittlesLawCodelAndSharding(): void {
+it('adaptive poller sizer littles law codel and sharding', function () {
 		$sizer = new AdaptivePollerSizer();
 
 		// 600 sites / 300s = 2 sites/sec; W = 2.0s => L = 4.0 * 1.25 = 5.0
 		$steady = $sizer->size(600, 300, 2000.0, 50.0, [], 500, 2, 32);
-		$this->assertSame('steady', $steady['codelState']);
-		$this->assertGreaterThanOrEqual(5, $steady['recommendedConcurrency']);
-		$this->assertSame(2.0, $steady['arrivalRatePerSec']);
+		expect($steady['codelState'])->toBe('steady');
+		expect($steady['recommendedConcurrency'])->toBeGreaterThanOrEqual(5);
+		expect($steady['arrivalRatePerSec'])->toBe(2.0);
 
 		// CoDel standing delay breach triggers inverse-sqrt backoff.
 		$backoff1 = $sizer->size(600, 300, 2000.0, 900.0, ['recommendedConcurrency' => 16, 'ewmaLatencyMs' => 2000.0, 'codelDropCount' => 1], 500, 2, 32);
-		$this->assertSame('backoff', $backoff1['codelState']);
-		$this->assertSame(2, $backoff1['codelDropCount']);
-		$this->assertLessThan(16, $backoff1['recommendedConcurrency']);
+		expect($backoff1['codelState'])->toBe('backoff');
+		expect($backoff1['codelDropCount'])->toBe(2);
+		expect($backoff1['recommendedConcurrency'])->toBeLessThan(16);
 
 		// Deterministic sharding covers 100% of sites with zero overlap across 4 shards.
 		$inventory = [];
@@ -164,16 +162,17 @@ final class FleetAnalyticsAndPollerTest extends TestCase {
 		}
 
 		sort($seen);
-		$this->assertCount(40, array_unique($seen));
+		expect(array_unique($seen))->toHaveCount(40);
 
 		$parsed = AdaptivePollerSizer::parseShardSpec('2/4');
-		$this->assertSame(['index' => 2, 'count' => 4], $parsed);
+		expect($parsed)->toBe(['index' => 2, 'count' => 4]);
 
-		$this->expectException(\InvalidArgumentException::class);
-		AdaptivePollerSizer::parseShardSpec('5/4');
-	}
+		expect(static function (): void {
+			AdaptivePollerSizer::parseShardSpec('5/4');
+		})->toThrow(\InvalidArgumentException::class);
+	});
 
-	public function testFleetPollerPersistsSnapshotsAndPollerState(): void {
+it('fleet poller persists snapshots and poller state', function () {
 		$db      = new MemoryDbAdapter();
 		$repo    = new SiteRepository($db);
 		$keyFile = tempnam(sys_get_temp_dir(), 'wppoll_');
@@ -218,48 +217,47 @@ final class FleetAnalyticsAndPollerTest extends TestCase {
 			$poller = new FleetPoller($repo, $vault, $client, new AdaptivePollerSizer(), $settings);
 
 			$run = $poller->pollFleet(1, 1, 1, false);
-			$this->assertSame(1, $run['polled']);
-			$this->assertSame(1, $run['healthy']);
+			expect($run['polled'])->toBe(1);
+			expect($run['healthy'])->toBe(1);
 
 			$snaps = $repo->loadSnapshots(1);
-			$this->assertCount(1, $snaps);
-			$this->assertSame('shop-us', $snaps[0]->slug);
+			expect($snaps)->toHaveCount(1);
+			expect($snaps[0]->slug)->toBe('shop-us');
 
 			$pollerState = $repo->loadPollerState(1);
-			$this->assertSame(1, $pollerState['lastRunSites']);
-			$this->assertGreaterThanOrEqual(2, $pollerState['recommendedConcurrency']);
+			expect($pollerState['lastRunSites'])->toBe(1);
+			expect($pollerState['recommendedConcurrency'])->toBeGreaterThanOrEqual(2);
 
 			$repo->upsertSite([
 				'slug' => 'shop-west', 'name' => 'Shop West', 'base_url' => 'https://west.example.com',
 				'poller_id' => 1, 'enabled' => true, 'username' => 'monitor',
 			]);
 			$secondRun = $poller->pollFleet(1);
-			$this->assertSame(2, $secondRun['polled']);
-			$this->assertGreaterThanOrEqual(10.0, $secondRun['sizing']['standingDelayMs']);
-			$this->assertSame('backoff', $secondRun['sizing']['codelState']);
+			expect($secondRun['polled'])->toBe(2);
+			expect($secondRun['sizing']['standingDelayMs'])->toBeGreaterThanOrEqual(10.0);
+			expect($secondRun['sizing']['codelState'])->toBe('backoff');
 
 			$repo->upsertSite([
 				'slug' => 'shop-north', 'name' => 'North', 'base_url' => 'https://north.example.com',
 				'poller_id' => 1, 'enabled' => true, 'username' => 'monitor',
 			]);
 			$limited = $poller->pollFleet(1);
-			$this->assertSame(2, $limited['polled']);
-			$this->assertSame(1, $limited['skipped']);
-			$this->assertSame('shop-north', $limited['snapshots'][0]->slug);
+			expect($limited['polled'])->toBe(2);
+			expect($limited['skipped'])->toBe(1);
+			expect($limited['snapshots'][0]->slug)->toBe('shop-north');
 
 			$repo->savePollerState(1, 3, 100.0, 120.0, 4, 2, 200.0, 1, 2);
 			$shardState = $repo->loadPollerState(1, 1, 2);
 			$poller->pollFleet(1, 2, 2);
-			$this->assertSame($shardState, $repo->loadPollerState(1, 1, 2));
-			$this->assertSame(0, $repo->loadPollerState(1, 1, 3)['codelDropCount']);
-			$this->assertSame($limited['sizing']['codelDropCount'], $repo->loadPollerState(1)['codelDropCount']);
+			expect($repo->loadPollerState(1, 1, 2))->toBe($shardState);
+			expect($repo->loadPollerState(1, 1, 3)['codelDropCount'])->toBe(0);
+			expect($repo->loadPollerState(1)['codelDropCount'])->toBe($limited['sizing']['codelDropCount']);
 
 			$probe = $poller->probeSite('shop-us', false);
-			$this->assertNotNull($probe);
-			$this->assertSame(SiteMetrics::STATUS_HEALTHY, $probe->status);
-			$this->assertNull($poller->probeSite('missing-site', false));
+			expect($probe)->not->toBeNull();
+			expect($probe->status)->toBe(SiteMetrics::STATUS_HEALTHY);
+			expect($poller->probeSite('missing-site', false))->toBeNull();
 		} finally {
 			@unlink($keyFile);
 		}
-	}
-}
+	});

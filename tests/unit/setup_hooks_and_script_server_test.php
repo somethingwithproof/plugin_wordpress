@@ -21,7 +21,6 @@ declare(strict_types=1);
 
 namespace Somethingwithproof\WordPress\Tests\Unit;
 
-use PHPUnit\Framework\TestCase;
 use Somethingwithproof\WordPress\Client\HttpResponse;
 use Somethingwithproof\WordPress\Client\HttpTransport;
 use Somethingwithproof\WordPress\Db\DbAdapter;
@@ -31,8 +30,7 @@ use Somethingwithproof\WordPress\Pages;
 use Somethingwithproof\WordPress\Schema;
 use Somethingwithproof\WordPress\Settings;
 
-final class SetupHooksAndScriptServerTest extends TestCase {
-	protected function setUp(): void {
+beforeEach(function () {
 		$GLOBALS['__wp_options']        = [];
 		$GLOBALS['__wp_log']            = [];
 		$GLOBALS['__wp_enabled']        = true;
@@ -40,34 +38,34 @@ final class SetupHooksAndScriptServerTest extends TestCase {
 		$GLOBALS['__wp_allowed_realms'] = [];
 		$_SESSION                       = [];
 		wordpress_reset_runtime(new MemoryDbAdapter());
-	}
+	});
 
-	public function testMetadataPagesSettingsAndRealmInheritance(): void {
+it('metadata pages settings and realm inheritance', function () {
 		$info = plugin_wordpress_version();
-		$this->assertSame('wordpress', $info['name']);
-		$this->assertStringContainsString('remote_collect:1', $info['capabilities']);
-		$this->assertTrue(wordpress_php_supported());
-		$this->assertFalse(wordpress_refuse_unsupported_php());
+		expect($info['name'])->toBe('wordpress');
+		expect($info['capabilities'])->toContain('remote_collect:1');
+		expect(wordpress_php_supported())->toBeTrue();
+		expect(wordpress_refuse_unsupported_php())->toBeFalse();
 
-		$this->assertCount(3, Pages::realms());
-		$this->assertCount(3, Pages::files());
-		$this->assertArrayHasKey('wordpress_view.php:', Pages::navigation());
-		$this->assertArrayHasKey('wordpress_vault_key_file', Settings::form());
-		$this->assertArrayHasKey('plugin_wordpress_sites', Schema::tables());
-		$this->assertArrayHasKey('plugin_wordpress_secrets', Schema::tables());
+		expect(Pages::realms())->toHaveCount(3);
+		expect(Pages::files())->toHaveCount(3);
+		expect(Pages::navigation())->toHaveKey('wordpress_view.php:');
+		expect(Settings::form())->toHaveKey('wordpress_vault_key_file');
+		expect(Schema::tables())->toHaveKey('plugin_wordpress_sites');
+		expect(Schema::tables())->toHaveKey('plugin_wordpress_secrets');
 
 		$GLOBALS['menu']              = [];
 		$GLOBALS['tabs']              = [];
 		$GLOBALS['settings']          = [];
 		$GLOBALS['__wp_current_page'] = 'index.php';
 		wordpress_config_arrays();
-		$this->assertArrayHasKey('plugins/wordpress/wordpress_view.php', $GLOBALS['menu']['Utilities']);
+		expect($GLOBALS['menu']['Utilities'])->toHaveKey('plugins/wordpress/wordpress_view.php');
 
 		wordpress_config_settings();
-		$this->assertArrayHasKey('wordpress', $GLOBALS['tabs']);
+		expect($GLOBALS['tabs'])->toHaveKey('wordpress');
 
 		$nav = wordpress_draw_navigation_text([]);
-		$this->assertArrayHasKey('wordpress_admin.php:', $nav);
+		expect($nav)->toHaveKey('wordpress_admin.php:');
 
 		// 3-tier realm inheritance: Admin > Operator > View.
 		$GLOBALS['__wp_current_page'] = 'wordpress_view.php';
@@ -78,10 +76,10 @@ final class SetupHooksAndScriptServerTest extends TestCase {
 		];
 		$_SESSION['sess_user_id']       = 1;
 		$GLOBALS['__wp_allowed_realms'] = [103];
-		$this->assertTrue(wordpress_page_allowed());
-		$this->assertSame(103, $GLOBALS['user_auth_realm_filenames']['wordpress_view.php']);
-		$this->assertSame(103, $GLOBALS['user_auth_realm_filenames']['wordpress_operator.php']);
-		$this->assertTrue(wordpress_page_start());
+		expect(wordpress_page_allowed())->toBeTrue();
+		expect($GLOBALS['user_auth_realm_filenames']['wordpress_view.php'])->toBe(103);
+		expect($GLOBALS['user_auth_realm_filenames']['wordpress_operator.php'])->toBe(103);
+		expect(wordpress_page_start())->toBeTrue();
 
 		// Operator inherits View.
 		$GLOBALS['user_auth_realm_filenames'] = [
@@ -90,16 +88,16 @@ final class SetupHooksAndScriptServerTest extends TestCase {
 			'wordpress_admin.php'    => 103,
 		];
 		$GLOBALS['__wp_allowed_realms'] = [102];
-		$this->assertTrue(wordpress_page_allowed());
-		$this->assertSame(102, $GLOBALS['user_auth_realm_filenames']['wordpress_view.php']);
+		expect(wordpress_page_allowed())->toBeTrue();
+		expect($GLOBALS['user_auth_realm_filenames']['wordpress_view.php'])->toBe(102);
 
 		// Unauthenticated session defers view/operator realm access.
 		$_SESSION = [];
 		wordpress_auth_alternate_realms();
-		$this->assertSame(-1, $GLOBALS['user_auth_realm_filenames']['wordpress_view.php']);
-	}
+		expect($GLOBALS['user_auth_realm_filenames']['wordpress_view.php'])->toBe(-1);
+	});
 
-	public function testScriptServerOutputAndUnknownFallbackOnError(): void {
+it('script server output and unknown fallback on error', function () {
 		$repo = wordpress_repository();
 		$repo->upsertSite([
 			'slug'      => 'ss-alpha',
@@ -124,10 +122,7 @@ final class SetupHooksAndScriptServerTest extends TestCase {
 		], new Settings()));
 
 		$out = ss_wordpress_stats(1);
-		$this->assertSame(
-			'sites_total:1 sites_healthy:0 sites_degraded:1 sites_critical:0 updates_pending:2 cron_overdue_total:1 autoload_bloat_sites:1 ttfb_p95_ms:225.50 tls_min_expiry_days:41',
-			$out
-		);
+		expect($out)->toBe('sites_total:1 sites_healthy:0 sites_degraded:1 sites_critical:0 updates_pending:2 cron_overdue_total:1 autoload_bloat_sites:1 ttfb_p95_ms:225.50 tls_min_expiry_days:41');
 
 		// When database adapter throws, script server emits 'U' for every metric (never 0).
 		$failingDb = new class implements DbAdapter {
@@ -146,10 +141,10 @@ final class SetupHooksAndScriptServerTest extends TestCase {
 		};
 
 		wordpress_reset_runtime($failingDb);
-		$this->assertSame(ss_wordpress_stats_unknown(), ss_wordpress_stats(1));
-	}
+		expect(ss_wordpress_stats(1))->toBe(ss_wordpress_stats_unknown());
+	});
 
-	public function testReplicateOutPollerBottomAndSetupHooks(): void {
+it('replicate out poller bottom and setup hooks', function () {
 		$primaryDb = new MemoryDbAdapter();
 		$remoteDb  = new MemoryDbAdapter();
 		$transport = new class implements HttpTransport {
@@ -172,29 +167,29 @@ final class SetupHooksAndScriptServerTest extends TestCase {
 			'remote_poller_id' => 2,
 			'remote_adapter'   => $remoteDb,
 		]);
-		$this->assertSame(1, $repResult['wordpress_replicated']);
+		expect($repResult['wordpress_replicated'])->toBe(1);
 
 		// Poller bottom runs cleanly on poller 1 (0 sites on poller 1 -> fast no-op).
 		wordpress_poller_bottom();
 		$logMessages = array_column($GLOBALS['__wp_log'], 'message');
 		$logText     = implode("\n", $logMessages);
-		$this->assertStringContainsString('polled=0', $logText);
-		$this->assertStringNotContainsString('Poller bottom skipped', $logText);
+		expect($logText)->toContain('polled=0');
+		expect($logText)->not->toContain('Poller bottom skipped');
 
 		// Hook wrappers do not echo $context keys.
 		$checks = wordpress_doctor_register_checks(['mode' => 'run', 'plugin' => 'wordpress']);
-		$this->assertIsArray($checks);
-		$this->assertArrayNotHasKey('mode', $checks);
-		$this->assertCount(4, $checks);
+		expect($checks)->toBeArray();
+		expect($checks)->not->toHaveKey('mode');
+		expect($checks)->toHaveCount(4);
 
 		$debug = wordpress_doctor_register_debug_info(['plugin' => 'wordpress']);
-		$this->assertIsArray($debug);
-		$this->assertArrayNotHasKey('plugin', $debug);
-		$this->assertSame('wordpress.overview', $debug[0]['id']);
+		expect($debug)->toBeArray();
+		expect($debug)->not->toHaveKey('plugin');
+		expect($debug[0]['id'])->toBe('wordpress.overview');
 
 		$api = wordpress_api_register_resources([]);
-		$this->assertIsArray($api);
-		$this->assertCount(2, $api);
+		expect($api)->toBeArray();
+		expect($api)->toHaveCount(2);
 
 		$cascBag = [];
 		$cascReg = new class($cascBag) {
@@ -206,7 +201,7 @@ final class SetupHooksAndScriptServerTest extends TestCase {
 			}
 		};
 		wordpress_casc_register_providers($cascReg);
-		$this->assertCount(1, $cascBag);
+		expect($cascBag)->toHaveCount(1);
 
 		$mcpBag = [];
 		$mcpReg = new class($mcpBag) {
@@ -218,6 +213,5 @@ final class SetupHooksAndScriptServerTest extends TestCase {
 			}
 		};
 		wordpress_abilities_register($mcpReg);
-		$this->assertCount(3, $mcpBag);
-	}
-}
+		expect($mcpBag)->toHaveCount(3);
+	});
